@@ -110,10 +110,19 @@ func newAntigravityHTTPClient(ctx context.Context, cfg *config.Config, auth *shi
 
 	// Preserve proxy settings from proxy-aware transports while forcing HTTP/1.1.
 	if transport, ok := client.Transport.(*http.Transport); ok {
-		client.Transport = cloneTransportWithHTTP11(transport)
+		if cached, hit := antigravityHTTP11Cache.Load(transport); hit {
+			client.Transport = cached.(*http.Transport)
+		} else {
+			actual, _ := antigravityHTTP11Cache.LoadOrStore(transport, cloneTransportWithHTTP11(transport))
+			client.Transport = actual.(*http.Transport)
+		}
 	}
 	return client
 }
+
+// antigravityHTTP11Cache maps a (cached) proxy transport to its HTTP/1.1 clone
+// so proxied Antigravity requests reuse connections.
+var antigravityHTTP11Cache sync.Map
 
 func sanitizeAntigravityGeminiRequestSignatures(modelName string, rawJSON []byte) []byte {
 	if !antigravityUsesReasoningReplayCache(modelName) {

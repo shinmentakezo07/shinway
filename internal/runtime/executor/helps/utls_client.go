@@ -43,6 +43,18 @@ func newUtlsRoundTripper(proxyURL string) *utlsRoundTripper {
 	}
 }
 
+var utlsRoundTripperCache sync.Map // proxyURL -> *utlsRoundTripper
+
+// sharedUtlsRoundTripper returns one round tripper per proxy URL so its
+// HTTP/2 connection pool is reused across requests.
+func sharedUtlsRoundTripper(proxyURL string) *utlsRoundTripper {
+	if cached, ok := utlsRoundTripperCache.Load(proxyURL); ok {
+		return cached.(*utlsRoundTripper)
+	}
+	actual, _ := utlsRoundTripperCache.LoadOrStore(proxyURL, newUtlsRoundTripper(proxyURL))
+	return actual.(*utlsRoundTripper)
+}
+
 func (t *utlsRoundTripper) getOrCreateConnection(host, addr string) (*http2.ClientConn, error) {
 	t.mu.Lock()
 
@@ -169,7 +181,7 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *shinwayaut
 		ctxRoundTripper, _ = ctx.Value("shinway.roundtripper").(http.RoundTripper)
 	}
 
-	var utlsRT http.RoundTripper = newUtlsRoundTripper(proxyURL)
+	var utlsRT http.RoundTripper = sharedUtlsRoundTripper(proxyURL)
 	var standardTransport http.RoundTripper = http.DefaultTransport
 	if proxyURL != "" {
 		if transport := buildProxyTransport(proxyURL); transport != nil {

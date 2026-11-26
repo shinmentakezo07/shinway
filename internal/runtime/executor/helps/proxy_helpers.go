@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
@@ -69,11 +70,23 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *shin
 //
 // Returns:
 //   - *http.Transport: A configured transport, or nil if the proxy URL is invalid
+//
+// Transports are cached per proxy URL so connections are reused across requests.
+// Callers must not mutate the returned transport.
 func buildProxyTransport(proxyURL string) *http.Transport {
+	if cached, ok := proxyTransportCache.Load(proxyURL); ok {
+		return cached.(*http.Transport)
+	}
 	transport, _, errBuild := proxyutil.BuildHTTPTransport(proxyURL)
 	if errBuild != nil {
 		log.Errorf("%v", errBuild)
 		return nil
 	}
-	return transport
+	if transport == nil {
+		return nil
+	}
+	actual, _ := proxyTransportCache.LoadOrStore(proxyURL, transport)
+	return actual.(*http.Transport)
 }
+
+var proxyTransportCache sync.Map // proxyURL -> *http.Transport
