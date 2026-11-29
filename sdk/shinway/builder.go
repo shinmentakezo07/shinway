@@ -290,15 +290,27 @@ func (b *Builder) Build() (*Service, error) {
 			service.reloadConfigFromWatcher()
 		}),
 		api.WithAuthModelsRefreshHook(func(ctx context.Context, auth *coreauth.Auth, forceCatalog bool) []*ModelInfo {
-			isFreePi := forceCatalog && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "freepi")
-			if isFreePi {
+			provider := ""
+			if auth != nil {
+				provider = strings.ToLower(strings.TrimSpace(auth.Provider))
+			}
+			if forceCatalog && provider == "freepi" {
 				invalidateFreePiCatalogCache()
 			}
+			if forceCatalog && provider == "deepai" {
+				invalidateDeepAICatalogCache()
+			}
 			service.refreshModelRegistrationForAuthWithContext(ctx, auth, nil)
-			if isFreePi {
-				// Return the freshly fetched upstream catalog (not the registered
-				// override) so the UI can present IDs to choose from.
+			if !forceCatalog {
+				return nil
+			}
+			// Return the freshly fetched upstream catalog (not the registered
+			// override) so the UI can present IDs to choose from.
+			switch provider {
+			case "freepi":
 				return service.fetchFreePiModels(ctx, auth)
+			case "deepai":
+				return service.fetchDeepAIModels(ctx, auth)
 			}
 			return nil
 		}),

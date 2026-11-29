@@ -1,5 +1,7 @@
 import type { TFunction } from 'i18next';
 import iconAntigravity from '@/assets/icons/antigravity.svg';
+import iconDeepai from '@/assets/icons/deepai.svg';
+import iconFreepi from '@/assets/icons/freepi.svg';
 import iconClaude from '@/assets/icons/claude.svg';
 import iconCodex from '@/assets/icons/codex.svg';
 import iconGemini from '@/assets/icons/gemini.svg';
@@ -45,6 +47,7 @@ export const OAUTH_PROVIDER_PRESETS = [
   'codex',
   'kimi',
   'freepi',
+  'deepai',
 ];
 
 const OAUTH_PROVIDER_EXCLUDES = new Set(['all', 'unknown', 'empty']);
@@ -122,6 +125,11 @@ export const TYPE_COLORS: Record<string, TypeColorSet> = {
     light: { bg: '#e8eef5', text: '#1f4068' },
     dark: { bg: '#1f2b3a', text: '#9fc3e8' },
   },
+  // DeepAI Code: indigo -> cyan gradient brand treatment
+  deepai: {
+    light: { bg: '#eae8ff', text: '#3a2bd6' },
+    dark: { bg: '#221a6b', text: '#a9b4ff' },
+  },
   empty: {
     light: { bg: '#f5f5f5', text: '#616161' },
     dark: { bg: '#424242', text: '#bdbdbd' },
@@ -143,6 +151,8 @@ export const AUTH_FILE_ICONS: Record<string, AuthFileIconAsset> = {
   kimi: { light: iconKimiDark, dark: iconKimiLight },
   qwen: iconQwen,
   vertex: iconVertex,
+  freepi: iconFreepi,
+  deepai: iconDeepai,
 };
 
 export const clampCardPageSize = (value: number) =>

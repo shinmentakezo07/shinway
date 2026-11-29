@@ -23,6 +23,7 @@ import iconVertex from '@/assets/icons/vertex.svg';
 import iconGrok from '@/assets/icons/grok.svg';
 import iconGrokDark from '@/assets/icons/grok-dark.svg';
 import iconFreepi from '@/assets/icons/freepi.svg';
+import iconDeepai from '@/assets/icons/deepai.svg';
 
 interface ProviderState {
   url?: string;
@@ -117,6 +118,12 @@ const PROVIDERS: BuiltInOAuthProviderCard[] = [
     id: 'freepi',
     titleKey: 'auth_login.freepi_oauth_title',
     icon: iconFreepi,
+  },
+  {
+    kind: 'builtin',
+    id: 'deepai',
+    titleKey: 'auth_login.deepai_oauth_title',
+    icon: iconDeepai,
   },
 ];
 

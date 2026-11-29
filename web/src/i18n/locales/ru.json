@@ -405,7 +405,8 @@
     "models_manual_placeholder": "model-id-1\nmodel-id-2",
     "models_saved": "ID моделей сохранены",
     "models_save_failed": "Не удалось сохранить ID моделей",
-    "saving": "Сохранение..."
+    "saving": "Сохранение...",
+    "filter_deepai": "DeepAI"
   },
   "antigravity_subscription": {
     "plan_unknown": "Неизвестно",
@@ -777,7 +778,11 @@
     "freepi_oauth_status_error": "Ошибка аутентификации:",
     "freepi_oauth_start_error": "Не удалось запустить Free Pi OAuth:",
     "freepi_oauth_polling_error": "Не удалось проверить статус аутентификации:",
-    "remote_access_disabled": "Этот способ входа недоступен при удалённом доступе. Подключитесь с localhost."
+    "remote_access_disabled": "Этот способ входа недоступен при удалённом доступе. Подключитесь с localhost.",
+    "deepai_oauth_title": "DeepAI Code OAuth",
+    "deepai_oauth_button": "Войти через DeepAI",
+    "deepai_oauth_hint": "Открывает браузерный вход DeepAI Code (Google, Apple или email). API-ключ сохраняется автоматически в новый файл авторизации.",
+    "deepai_oauth_status_waiting": "Ожидание входа DeepAI..."
   },
   "stats": {
     "success": "Успех",

@@ -42,7 +42,7 @@ export function AuthFileModelsModal(props: AuthFileModelsModalProps) {
     onSaveModels,
     onFetchModels,
   } = props;
-  const manualEditable = fileType === 'freepi';
+  const manualEditable = fileType === 'freepi' || fileType === 'deepai';
   const [draft, setDraft] = useState(manualModels);
 
   useEffect(() => {

@@ -412,7 +412,8 @@
     "models_manual_placeholder": "model-id-1\nmodel-id-2",
     "models_saved": "Model IDs saved",
     "models_save_failed": "Failed to save model IDs",
-    "saving": "Saving..."
+    "saving": "Saving...",
+    "filter_deepai": "DeepAI"
   },
   "antigravity_subscription": {
     "plan_unknown": "Unknown",
@@ -790,7 +791,11 @@
     "freepi_oauth_status_error": "Authentication failed:",
     "freepi_oauth_start_error": "Failed to start Free Pi OAuth:",
     "freepi_oauth_polling_error": "Failed to check authentication status:",
-    "remote_access_disabled": "This login method is not available for remote access. Please access from localhost."
+    "remote_access_disabled": "This login method is not available for remote access. Please access from localhost.",
+    "deepai_oauth_title": "DeepAI Code OAuth",
+    "deepai_oauth_button": "Sign in with DeepAI",
+    "deepai_oauth_hint": "Opens the DeepAI Code browser sign-in (Google, Apple or email). The API key is saved automatically to a new auth file.",
+    "deepai_oauth_status_waiting": "Waiting for DeepAI sign-in..."
   },
   "stats": {
     "success": "Success",

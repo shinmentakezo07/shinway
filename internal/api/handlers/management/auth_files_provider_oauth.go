@@ -17,6 +17,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/antigravity"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/claude"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/codex"
+	"github.com/shinmentakezo07/shinway/v7/internal/auth/deepai"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/kimi"
 	xaiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/xai"
@@ -837,6 +838,86 @@ func (h *Handler) RequestFreePiToken(c *gin.Context) {
 		response["expires_in"] = connectFlow.ExpiresIn
 	}
 	c.JSON(200, response)
+}
+
+// RequestDeepAIToken starts the DeepAI Code desktop browser sign-in. The
+// upstream redirects to a loopback listener owned by this process; the sign-in
+// goroutine exchanges the one-time code for an API key and saves the auth file.
+func (h *Handler) RequestDeepAIToken(c *gin.Context) {
+	ctx := context.Background()
+	ctx = PopulateAuthContext(ctx, c)
+
+	fmt.Println("Initializing DeepAI authentication...")
+
+	state := fmt.Sprintf("dai-%d", time.Now().UnixNano())
+	login, errStart := deepai.StartBrowserLogin(deepai.NewClient(h.cfg, ""))
+	if errStart != nil {
+		log.Errorf("Failed to start DeepAI browser sign-in: %v", errStart)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to start browser sign-in"})
+		return
+	}
+	RegisterOAuthSession(state, "deepai")
+
+	go func() {
+		defer login.Close()
+		pollCtx, cancelPoll := context.WithCancel(ctx)
+		defer cancelPoll()
+		go watchOAuthSessionCancel(pollCtx, cancelPoll, state, "deepai")
+
+		fmt.Println("Waiting for DeepAI browser sign-in...")
+		creds, errWait := login.Wait(pollCtx)
+		if errWait != nil {
+			if IsOAuthSessionPending(state, "deepai") {
+				SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", errWait))
+				fmt.Printf("DeepAI authentication failed: %v\n", errWait)
+			}
+			return
+		}
+		if !IsOAuthSessionPending(state, "deepai") {
+			return
+		}
+
+		machineID := deepai.NewMachineID()
+		metadata := map[string]any{
+			"type":       "deepai",
+			"api_key":    creds.APIKey,
+			"username":   creds.Username,
+			"is_pro":     creds.IsPro,
+			"machine_id": machineID,
+			"auth_kind":  "oauth",
+			"timestamp":  time.Now().UnixMilli(),
+		}
+		label := strings.TrimSpace(creds.Username)
+		if label == "" {
+			label = "DeepAI User"
+		}
+		fileName := fmt.Sprintf("deepai-%d.json", time.Now().UnixMilli())
+		record := &coreauth.Auth{
+			ID:       fileName,
+			Provider: "deepai",
+			FileName: fileName,
+			Label:    label,
+			Metadata: metadata,
+		}
+		if errGuard := guardOAuthSessionPendingForSave(state, "deepai"); errGuard != nil {
+			return
+		}
+		savedPath, errSave := h.saveTokenRecord(ctx, record)
+		if errSave != nil {
+			log.Errorf("Failed to save DeepAI authentication: %v", errSave)
+			SetOAuthSessionError(state, "Failed to save authentication tokens")
+			return
+		}
+		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
+		CompleteOAuthSession(state)
+	}()
+
+	c.JSON(http.StatusOK, gin.H{
+		"status": "ok",
+		"url":    login.URL(),
+		"state":  state,
+		"flow":   "browser",
+	})
 }
 
 // watchOAuthSessionCancel cancels pollCtx once the OAuth session is no longer pending.

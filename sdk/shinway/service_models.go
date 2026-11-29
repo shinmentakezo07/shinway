@@ -146,6 +146,10 @@ func (s *Service) registerModelsForAuthWithCache(ctx context.Context, a *coreaut
 		// the unauthenticated /client-version endpoint and cached briefly.
 		models = s.fetchFreePiModels(ctx, a)
 		models = applyExcludedModels(models, excluded)
+	case "deepai":
+		// DeepAI Code requires the credential's Api-Key to read its catalog.
+		models = s.fetchDeepAIModels(ctx, a)
+		models = applyExcludedModels(models, excluded)
 	case "xai":
 		models = registry.GetXAIModels()
 		if entry := s.resolveConfigXAIKey(a); entry != nil {

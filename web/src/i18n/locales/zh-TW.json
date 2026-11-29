@@ -412,7 +412,8 @@
     "models_manual_placeholder": "model-id-1\nmodel-id-2",
     "models_saved": "模型 ID 已儲存",
     "models_save_failed": "儲存模型 ID 失敗",
-    "saving": "儲存中..."
+    "saving": "儲存中...",
+    "filter_deepai": "DeepAI"
   },
   "antigravity_subscription": {
     "plan_unknown": "未知",
@@ -816,7 +817,11 @@
     "freepi_oauth_status_error": "驗證失敗:",
     "freepi_oauth_start_error": "啟動 Free Pi OAuth 失敗:",
     "freepi_oauth_polling_error": "檢查驗證狀態失敗:",
-    "remote_access_disabled": "遠端存取不支援此登入方式，請從本地（localhost）存取"
+    "remote_access_disabled": "遠端存取不支援此登入方式，請從本地（localhost）存取",
+    "deepai_oauth_title": "DeepAI Code 登入",
+    "deepai_oauth_button": "使用 DeepAI 登入",
+    "deepai_oauth_hint": "開啟 DeepAI Code 瀏覽器登入（Google、Apple 或電子郵件），API Key 會自動儲存為新的驗證檔案。",
+    "deepai_oauth_status_waiting": "正在等待 DeepAI 登入..."
   },
   "stats": {
     "success": "成功",

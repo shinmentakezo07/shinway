@@ -282,6 +282,8 @@ func (s *Service) registerExecutorForAuth(a *coreauth.Auth, forceReplace bool) {
 		s.coreManager.RegisterExecutor(executor.NewKimiExecutor(cfg))
 	case "freepi":
 		s.coreManager.RegisterExecutor(executor.NewFreePiExecutor(cfg))
+	case "deepai":
+		s.coreManager.RegisterExecutor(executor.NewDeepAIExecutor(cfg))
 	case "xai":
 		if !forceReplace {
 			existingExecutor, hasExecutor := s.coreManager.Executor("xai")
