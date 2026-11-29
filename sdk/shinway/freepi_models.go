@@ -193,6 +193,9 @@ func buildFreePiModels(raw []freepiCatalogModel) []*registry.ModelInfo {
 			OwnedBy:     "free-pi",
 			Type:        "freepi",
 			DisplayName: displayName,
+			Thinking: &registry.ThinkingSupport{
+				Levels: []string{"low", "medium", "high", "max"},
+			},
 		})
 	}
 	return models
