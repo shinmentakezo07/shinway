@@ -142,8 +142,12 @@ func convertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream,
 	// Model mapping to specify which Claude Code model to use
 	out, _ = sjson.SetBytes(out, "model", modelName)
 
-	// Max tokens configuration with fallback to default value
-	if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
+	// Max tokens configuration with fallback to default value.
+	// Newer OpenAI clients send max_completion_tokens; it takes precedence over
+	// the legacy max_tokens field when both are present.
+	if maxTokens := root.Get("max_completion_tokens"); maxTokens.Exists() && maxTokens.Int() > 0 {
+		out, _ = sjson.SetBytes(out, "max_tokens", maxTokens.Int())
+	} else if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
 		out, _ = sjson.SetBytes(out, "max_tokens", maxTokens.Int())
 	}
 
@@ -357,7 +361,11 @@ func convertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream,
 			choice := toolChoice.String()
 			switch choice {
 			case "none":
-				// Don't set tool_choice, Claude Code will not use tools
+				// Anthropic defaults tool_choice to auto, so leaving tool_choice
+				// unset while tools are present still allows tool use. Removing
+				// the tool definitions is the only reliable way to force none.
+				out, _ = sjson.DeleteBytes(out, "tools")
+				out, _ = sjson.DeleteBytes(out, "tool_choice")
 			case "auto":
 				out, _ = sjson.SetRawBytes(out, "tool_choice", []byte(`{"type":"auto"}`))
 			case "required":
@@ -375,7 +383,66 @@ func convertOpenAIRequestToClaude(modelName string, inputRawJSON []byte, stream,
 		}
 	}
 
+	// OpenAI parallel_tool_calls=false maps to Anthropic's
+	// tool_choice.disable_parallel_tool_use. Only attach it when tools remain.
+	if parallel := root.Get("parallel_tool_calls"); parallel.Exists() && !parallel.Bool() {
+		if tc := gjson.GetBytes(out, "tool_choice"); tc.Exists() && tc.IsObject() {
+			out, _ = sjson.SetBytes(out, "tool_choice.disable_parallel_tool_use", true)
+		} else if gjson.GetBytes(out, "tools").Exists() {
+			out, _ = sjson.SetRawBytes(out, "tool_choice", []byte(`{"type":"auto","disable_parallel_tool_use":true}`))
+		}
+	}
+
+	// OpenAI structured outputs map onto Anthropic output_config.format.
+	out = applyOpenAIResponseFormatToClaude(out, root)
+
 	return out
+}
+
+// applyOpenAIResponseFormatToClaude maps OpenAI response_format onto Anthropic's
+// structured-output controls. json_schema maps directly. json_object has no
+// schema, so it falls back to a system instruction requesting JSON only.
+func applyOpenAIResponseFormatToClaude(out []byte, root gjson.Result) []byte {
+	rf := root.Get("response_format")
+	if !rf.Exists() {
+		return out
+	}
+	switch strings.ToLower(strings.TrimSpace(rf.Get("type").String())) {
+	case "json_schema":
+		schema := rf.Get("json_schema.schema")
+		if !schema.Exists() {
+			schema = rf.Get("schema")
+		}
+		if !schema.Exists() || !schema.IsObject() {
+			return out
+		}
+		format := []byte(`{"type":"json_schema","schema":{}}`)
+		format, _ = sjson.SetRawBytes(format, "schema", []byte(schema.Raw))
+		out, _ = sjson.SetRawBytes(out, "output_config.format", format)
+	case "json_object":
+		out = appendClaudeSystemText(out, "Return only a valid JSON object and no other text.")
+	}
+	return out
+}
+
+// appendClaudeSystemText appends a text block to the top-level Claude system
+// array, preserving any existing system instructions.
+func appendClaudeSystemText(out []byte, text string) []byte {
+	block := []byte(`{"type":"text","text":""}`)
+	block, _ = sjson.SetBytes(block, "text", text)
+	var blocks [][]byte
+	if system := gjson.GetBytes(out, "system"); system.IsArray() {
+		system.ForEach(func(_, value gjson.Result) bool {
+			blocks = append(blocks, []byte(value.Raw))
+			return true
+		})
+	} else if system.Type == gjson.String && system.String() != "" {
+		existing := []byte(`{"type":"text","text":""}`)
+		existing, _ = sjson.SetBytes(existing, "text", system.String())
+		blocks = append(blocks, existing)
+	}
+	blocks = append(blocks, block)
+	return common.SetRawArrayItems(out, "system", blocks)
 }
 
 func convertOpenAIContentPartToClaudePart(part gjson.Result) string {

@@ -28,6 +28,14 @@ type ConvertAnthropicResponseToOpenAIParams struct {
 	Usage        claudeUsageTokens
 	// Tool calls accumulator for streaming
 	ToolCallsAccumulator map[int]*ToolCallAccumulator
+	// IncludeUsage mirrors OpenAI stream_options.include_usage. When true the
+	// translator emits a final choices:[] chunk carrying the usage totals.
+	IncludeUsage bool
+	// Signature is the last thinking signature_delta seen on the stream.
+	Signature string
+	// Annotations collects citations and server-tool metadata for the
+	// non-streaming response.
+	Annotations []string
 }
 
 type claudeUsageTokens struct {
@@ -91,6 +99,7 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 			CreatedAt:    0,
 			ResponseID:   "",
 			FinishReason: "",
+			IncludeUsage: gjson.GetBytes(originalRequestRawJSON, "stream_options.include_usage").Bool(),
 		}
 	}
 
@@ -171,6 +180,34 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 				template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.function.arguments", "")
 				return [][]byte{template}
 			}
+
+			if blockType == "thinking" {
+				if signature := contentBlock.Get("signature"); signature.Exists() && signature.String() != "" {
+					(*param).(*ConvertAnthropicResponseToOpenAIParams).Signature = signature.String()
+				}
+				return [][]byte{}
+			}
+
+			// Server-side tools (web search, etc.) and their results have no
+			// OpenAI chat-completions equivalent. Preserve them as annotations so
+			// clients can inspect the activity instead of losing it silently.
+			if blockType == "server_tool_use" || blockType == "web_search_tool_result" {
+				annotation := buildServerToolAnnotation(blockType, contentBlock)
+				if annotation != "" {
+					st := (*param).(*ConvertAnthropicResponseToOpenAIParams)
+					st.Annotations = append(st.Annotations, annotation)
+					template, _ = sjson.SetRawBytes(template, "choices.0.delta.annotations", []byte("["+annotation+"]"))
+					return [][]byte{template}
+				}
+				return [][]byte{}
+			}
+
+			if blockType == "redacted_thinking" {
+				// Surface a marker so clients know reasoning existed but was
+				// withheld, without inventing thinking text.
+				template, _ = sjson.SetBytes(template, "choices.0.delta.reasoning_redacted", true)
+				return [][]byte{template}
+			}
 		}
 		return [][]byte{}
 
@@ -202,16 +239,35 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 				// need the complete arguments can use it.
 				if partialJSON := delta.Get("partial_json"); partialJSON.Exists() {
 					index := int(root.Get("index").Int())
-					if (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator != nil {
-						if accumulator, exists := (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator[index]; exists {
-							accumulator.Arguments.WriteString(partialJSON.String())
-						}
+					accumulator := (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator[index]
+					if accumulator == nil {
+						// Server tool blocks (web_search, etc.) stream their input
+						// here too. They are surfaced as annotations, not client
+						// tool calls, so do not emit an anonymous tool_call delta.
+						return [][]byte{}
 					}
+					accumulator.Arguments.WriteString(partialJSON.String())
 					if partialJSON.String() != "" {
 						template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", index)
 						template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.function.arguments", partialJSON.String())
 						return [][]byte{template}
 					}
+				}
+				return [][]byte{}
+			case "signature_delta":
+				if signature := delta.Get("signature"); signature.Exists() && signature.String() != "" {
+					st := (*param).(*ConvertAnthropicResponseToOpenAIParams)
+					st.Signature = signature.String()
+					template, _ = sjson.SetBytes(template, "choices.0.delta.reasoning_signature", signature.String())
+					return [][]byte{template}
+				}
+				return [][]byte{}
+			case "citations_delta":
+				if citation := delta.Get("citation"); citation.Exists() && citation.IsObject() {
+					st := (*param).(*ConvertAnthropicResponseToOpenAIParams)
+					st.Annotations = append(st.Annotations, citation.Raw)
+					template, _ = sjson.SetRawBytes(template, "choices.0.delta.annotations", []byte("["+citation.Raw+"]"))
+					return [][]byte{template}
 				}
 				return [][]byte{}
 			}
@@ -248,7 +304,7 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 	case "message_delta":
 		// Handle message-level changes including stop reason and usage
 		if delta := root.Get("delta"); delta.Exists() {
-			if stopReason := delta.Get("stop_reason"); stopReason.Exists() {
+			if stopReason := delta.Get("stop_reason"); stopReason.Exists() && stopReason.String() != "" {
 				(*param).(*ConvertAnthropicResponseToOpenAIParams).FinishReason = mapAnthropicStopReasonToOpenAI(stopReason.String())
 				template, _ = sjson.SetBytes(template, "choices.0.finish_reason", (*param).(*ConvertAnthropicResponseToOpenAIParams).FinishReason)
 			}
@@ -266,8 +322,22 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 		return [][]byte{template}
 
 	case "message_stop":
-		// Final message event - no additional output needed
-		return [][]byte{}
+		st := (*param).(*ConvertAnthropicResponseToOpenAIParams)
+		if !st.IncludeUsage || !st.Usage.HasUsage {
+			return [][]byte{}
+		}
+		// OpenAI emits a dedicated final chunk with an empty choices array when
+		// stream_options.include_usage is set.
+		usageChunk := []byte(`{"id":"","object":"chat.completion.chunk","created":0,"model":"","choices":[],"usage":{}}`)
+		usageChunk, _ = sjson.SetBytes(usageChunk, "id", st.ResponseID)
+		usageChunk, _ = sjson.SetBytes(usageChunk, "created", st.CreatedAt)
+		usageChunk, _ = sjson.SetBytes(usageChunk, "model", modelName)
+		promptTokens, completionTokens, totalTokens, cachedTokens := st.Usage.OpenAIUsage()
+		usageChunk, _ = sjson.SetBytes(usageChunk, "usage.prompt_tokens", promptTokens)
+		usageChunk, _ = sjson.SetBytes(usageChunk, "usage.completion_tokens", completionTokens)
+		usageChunk, _ = sjson.SetBytes(usageChunk, "usage.total_tokens", totalTokens)
+		usageChunk, _ = sjson.SetBytes(usageChunk, "usage.prompt_tokens_details.cached_tokens", cachedTokens)
+		return [][]byte{usageChunk}
 
 	case "ping":
 		// Ping events for keeping connection alive - no output needed
@@ -296,13 +366,57 @@ func mapAnthropicStopReasonToOpenAI(anthropicReason string) string {
 		return "stop"
 	case "tool_use":
 		return "tool_calls"
-	case "max_tokens":
+	case "max_tokens", "model_context_window_exceeded":
 		return "length"
 	case "stop_sequence":
+		return "stop"
+	case "refusal":
+		return "content_filter"
+	case "pause_turn":
+		// The model paused a long-running turn. OpenAI has no equivalent, so
+		// report a normal stop; callers may resend to continue.
 		return "stop"
 	default:
 		return "stop"
 	}
+}
+
+// buildServerToolAnnotation converts an Anthropic server-tool block into a
+// compact annotation object. OpenAI chat completions has no server-tool concept,
+// so annotations preserve the activity without fabricating client tool calls.
+func buildServerToolAnnotation(blockType string, block gjson.Result) string {
+	if blockType == "server_tool_use" {
+		annotation := []byte(`{"type":"server_tool_use","name":""}`)
+		annotation, _ = sjson.SetBytes(annotation, "name", block.Get("name").String())
+		if id := block.Get("id").String(); id != "" {
+			annotation, _ = sjson.SetBytes(annotation, "id", id)
+		}
+		if input := block.Get("input"); input.Exists() {
+			annotation, _ = sjson.SetRawBytes(annotation, "input", []byte(input.Raw))
+		}
+		return string(annotation)
+	}
+	results := block.Get("content")
+	if !results.IsArray() || len(results.Array()) == 0 {
+		return ""
+	}
+	annotation := []byte(`{"type":"web_search_result","results":[]}`)
+	var items []string
+	results.ForEach(func(_, item gjson.Result) bool {
+		if item.Get("type").String() != "web_search_result" {
+			return true
+		}
+		result := []byte(`{"type":"url_citation","url":"","title":""}`)
+		result, _ = sjson.SetBytes(result, "url", item.Get("url").String())
+		result, _ = sjson.SetBytes(result, "title", item.Get("title").String())
+		items = append(items, string(result))
+		return true
+	})
+	if len(items) == 0 {
+		return ""
+	}
+	annotation, _ = sjson.SetRawBytes(annotation, "results", []byte("["+strings.Join(items, ",")+"]"))
+	return string(annotation)
 }
 
 // ConvertClaudeResponseToOpenAINonStream converts a non-streaming Claude Code response to a non-streaming OpenAI response.
@@ -338,6 +452,8 @@ func ConvertClaudeResponseToOpenAINonStream(_ context.Context, _ string, origina
 	var stopReason string
 	var contentParts []string
 	var reasoningParts []string
+	var signature string
+	var annotations []string
 	usageTokens := claudeUsageTokens{}
 	toolCallsAccumulator := make(map[int]*ToolCallAccumulator)
 
@@ -360,7 +476,9 @@ func ConvertClaudeResponseToOpenAINonStream(_ context.Context, _ string, origina
 			if contentBlock := root.Get("content_block"); contentBlock.Exists() {
 				blockType := contentBlock.Get("type").String()
 				if blockType == "thinking" {
-					// Start of thinking/reasoning content - skip for now as it's handled in delta
+					if sig := contentBlock.Get("signature"); sig.Exists() && sig.String() != "" {
+						signature = sig.String()
+					}
 					continue
 				} else if blockType == "tool_use" {
 					// Initialize tool call accumulator for this index
@@ -368,6 +486,10 @@ func ConvertClaudeResponseToOpenAINonStream(_ context.Context, _ string, origina
 					toolCallsAccumulator[index] = &ToolCallAccumulator{
 						ID:   contentBlock.Get("id").String(),
 						Name: contentBlock.Get("name").String(),
+					}
+				} else if blockType == "server_tool_use" || blockType == "web_search_tool_result" {
+					if annotation := buildServerToolAnnotation(blockType, contentBlock); annotation != "" {
+						annotations = append(annotations, annotation)
 					}
 				}
 			}
@@ -395,6 +517,14 @@ func ConvertClaudeResponseToOpenAINonStream(_ context.Context, _ string, origina
 							accumulator.Arguments.WriteString(partialJSON.String())
 						}
 					}
+				case "signature_delta":
+					if sig := delta.Get("signature"); sig.Exists() && sig.String() != "" {
+						signature = sig.String()
+					}
+				case "citations_delta":
+					if citation := delta.Get("citation"); citation.Exists() && citation.IsObject() {
+						annotations = append(annotations, citation.Raw)
+					}
 				}
 			}
 
@@ -410,7 +540,7 @@ func ConvertClaudeResponseToOpenAINonStream(_ context.Context, _ string, origina
 		case "message_delta":
 			// Extract stop reason and output token count when message ends
 			if delta := root.Get("delta"); delta.Exists() {
-				if sr := delta.Get("stop_reason"); sr.Exists() {
+				if sr := delta.Get("stop_reason"); sr.Exists() && sr.String() != "" {
 					stopReason = sr.String()
 				}
 			}
@@ -440,8 +570,18 @@ func ConvertClaudeResponseToOpenAINonStream(_ context.Context, _ string, origina
 	// Add reasoning content if available (following OpenAI reasoning format)
 	if len(reasoningParts) > 0 {
 		reasoningContent := strings.Join(reasoningParts, "")
-		// Add reasoning as a separate field in the message
+		// Emit both names: reasoning_content is the widely used OpenAI-compatible
+		// convention and matches the streaming path; reasoning is kept as an alias
+		// for clients that read the older field.
+		out, _ = sjson.SetBytes(out, "choices.0.message.reasoning_content", reasoningContent)
 		out, _ = sjson.SetBytes(out, "choices.0.message.reasoning", reasoningContent)
+	}
+
+	if signature != "" {
+		out, _ = sjson.SetBytes(out, "choices.0.message.reasoning_signature", signature)
+	}
+	if len(annotations) > 0 {
+		out, _ = sjson.SetRawBytes(out, "choices.0.message.annotations", []byte("["+strings.Join(annotations, ",")+"]"))
 	}
 
 	// Set tool calls if any were accumulated during processing

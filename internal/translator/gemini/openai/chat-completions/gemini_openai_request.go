@@ -67,6 +67,38 @@ func ConvertOpenAIRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 		out, _ = sjson.SetBytes(out, "generationConfig.topK", tkr.Num)
 	}
 
+	// Remaining OpenAI sampling controls with direct Gemini equivalents.
+	if stop := gjson.GetBytes(rawJSON, "stop"); stop.Exists() {
+		var stops []string
+		if stop.IsArray() {
+			for _, s := range stop.Array() {
+				if s.String() != "" {
+					stops = append(stops, s.String())
+				}
+			}
+		} else if stop.String() != "" {
+			stops = []string{stop.String()}
+		}
+		if len(stops) > 0 {
+			out, _ = sjson.SetBytes(out, "generationConfig.stopSequences", stops)
+		}
+	}
+	if v := gjson.GetBytes(rawJSON, "presence_penalty"); v.Exists() && v.Type == gjson.Number {
+		out, _ = sjson.SetBytes(out, "generationConfig.presencePenalty", v.Num)
+	}
+	if v := gjson.GetBytes(rawJSON, "frequency_penalty"); v.Exists() && v.Type == gjson.Number {
+		out, _ = sjson.SetBytes(out, "generationConfig.frequencyPenalty", v.Num)
+	}
+	if v := gjson.GetBytes(rawJSON, "seed"); v.Exists() && v.Type == gjson.Number {
+		out, _ = sjson.SetBytes(out, "generationConfig.seed", v.Int())
+	}
+	if v := gjson.GetBytes(rawJSON, "logprobs"); v.Exists() && v.Bool() {
+		out, _ = sjson.SetBytes(out, "generationConfig.responseLogprobs", true)
+		if n := gjson.GetBytes(rawJSON, "top_logprobs"); n.Exists() && n.Int() > 0 {
+			out, _ = sjson.SetBytes(out, "generationConfig.logprobs", n.Int())
+		}
+	}
+
 	// OpenAI max_tokens / max_completion_tokens -> Gemini generationConfig.maxOutputTokens
 	if mt := gjson.GetBytes(rawJSON, "max_tokens"); mt.Exists() && mt.Type == gjson.Number {
 		out, _ = sjson.SetBytes(out, "generationConfig.maxOutputTokens", mt.Num)
@@ -413,6 +445,40 @@ func ConvertOpenAIRequestToGemini(modelName string, inputRawJSON []byte, _ bool)
 			toolItems = append(toolItems, codeExecutionNodes...)
 			toolItems = append(toolItems, urlContextNodes...)
 			out, _ = sjson.SetRawBytes(out, "tools", translatorcommon.JoinRawArray(toolItems))
+		}
+	}
+
+	// Map OpenAI tool_choice onto Gemini functionCallingConfig.
+	if tc := gjson.GetBytes(rawJSON, "tool_choice"); tc.Exists() {
+		mode := ""
+		var allowed []string
+		switch tc.Type {
+		case gjson.String:
+			switch tc.String() {
+			case "auto":
+				mode = "AUTO"
+			case "required":
+				mode = "ANY"
+			case "none":
+				mode = "NONE"
+			}
+		case gjson.JSON:
+			if tc.Get("type").String() == "function" {
+				name := tc.Get("function.name").String()
+				if name == "" {
+					name = tc.Get("name").String()
+				}
+				if name != "" {
+					mode = "ANY"
+					allowed = []string{util.SanitizeFunctionName(name)}
+				}
+			}
+		}
+		if mode != "" {
+			out, _ = sjson.SetBytes(out, "toolConfig.functionCallingConfig.mode", mode)
+			if len(allowed) > 0 {
+				out, _ = sjson.SetBytes(out, "toolConfig.functionCallingConfig.allowedFunctionNames", allowed)
+			}
 		}
 	}
 

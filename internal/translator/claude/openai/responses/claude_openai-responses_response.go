@@ -44,6 +44,8 @@ type claudeToResponsesState struct {
 	ReasoningItems     []claudeResponsesReasoningItem
 	// usage aggregation
 	Usage claudeResponsesUsageTokens
+	// StopReason is the last Anthropic stop_reason observed on the stream.
+	StopReason string
 }
 
 type claudeResponsesMessageItem struct {
@@ -475,12 +477,27 @@ func ConvertClaudeResponseToOpenAIResponses(ctx context.Context, modelName strin
 		}
 		return noSSEOutput(out)
 	case "message_delta":
+		if delta := root.Get("delta"); delta.Exists() {
+			if sr := delta.Get("stop_reason"); sr.Exists() && sr.String() != "" {
+				st.StopReason = sr.String()
+			}
+		}
 		st.Usage.Merge(root.Get("usage"))
 		return [][]byte{}
 	case "message_stop":
 		out = append(out, st.finalizeAssistantMessage(nextSeq)...)
 
-		completed := []byte(`{"type":"response.completed","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"completed","background":false,"error":null}}`)
+		eventType := "response.completed"
+		status := "completed"
+		incompleteReason := ""
+		switch st.StopReason {
+		case "max_tokens", "model_context_window_exceeded":
+			eventType, status, incompleteReason = "response.incomplete", "incomplete", "max_output_tokens"
+		case "refusal":
+			eventType, status, incompleteReason = "response.incomplete", "incomplete", "content_filter"
+		}
+
+		completed := []byte(fmt.Sprintf(`{"type":%q,"sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":%q,"background":false,"error":null}}`, eventType, status))
 		completed, _ = sjson.SetBytes(completed, "sequence_number", nextSeq())
 		completed, _ = sjson.SetBytes(completed, "response.id", st.ResponseID)
 		completed, _ = sjson.SetBytes(completed, "response.created_at", st.CreatedAt)
@@ -628,7 +645,10 @@ func ConvertClaudeResponseToOpenAIResponses(ctx context.Context, modelName strin
 				completed, _ = sjson.SetBytes(completed, "response.usage.total_tokens", totalTokens)
 			}
 		}
-		out = append(out, emitEvent("response.completed", completed))
+		if incompleteReason != "" {
+			completed, _ = sjson.SetBytes(completed, "response.incomplete_details.reason", incompleteReason)
+		}
+		out = append(out, emitEvent(eventType, completed))
 	}
 
 	return noSSEOutput(out)
@@ -671,6 +691,7 @@ func ConvertClaudeResponseToOpenAIResponsesNonStream(_ context.Context, _ string
 		reasoningActive bool
 		reasoningItemID string
 		reasoningSig    string
+		stopReason      string
 		annotations     []any
 		usageTokens     claudeResponsesUsageTokens
 	)
@@ -766,6 +787,11 @@ func ConvertClaudeResponseToOpenAIResponsesNonStream(_ context.Context, _ string
 			_ = root
 
 		case "message_delta":
+			if delta := root.Get("delta"); delta.Exists() {
+				if sr := delta.Get("stop_reason"); sr.Exists() && sr.String() != "" {
+					stopReason = sr.String()
+				}
+			}
 			usageTokens.Merge(root.Get("usage"))
 		}
 	}
@@ -913,6 +939,15 @@ func ConvertClaudeResponseToOpenAIResponsesNonStream(_ context.Context, _ string
 		if reasoningTokens > 0 {
 			out, _ = sjson.SetBytes(out, "usage.output_tokens_details.reasoning_tokens", reasoningTokens)
 		}
+	}
+
+	switch stopReason {
+	case "max_tokens", "model_context_window_exceeded":
+		out, _ = sjson.SetBytes(out, "status", "incomplete")
+		out, _ = sjson.SetBytes(out, "incomplete_details.reason", "max_output_tokens")
+	case "refusal":
+		out, _ = sjson.SetBytes(out, "status", "incomplete")
+		out, _ = sjson.SetBytes(out, "incomplete_details.reason", "content_filter")
 	}
 
 	return out

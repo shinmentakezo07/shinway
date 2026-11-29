@@ -502,7 +502,11 @@ func (h *BaseAPIHandler) GetContextWithCancel(handler interfaces.APIHandler, c *
 	}
 }
 
-// StartNonStreamingKeepAlive emits blank lines every 5 seconds while waiting for a non-streaming response.
+// StartNonStreamingKeepAlive emits blank lines on the configured interval while
+// waiting for a non-streaming response, preventing intermediary idle timeouts.
+// The first heartbeat commits the response with status 200, so upstream failures
+// after that point are delivered as an error JSON body with status 200 instead
+// of the real error status; enable it only when clients tolerate that tradeoff.
 // It returns a stop function that must be called before writing the final response.
 func (h *BaseAPIHandler) StartNonStreamingKeepAlive(c *gin.Context, ctx context.Context) func() {
 	if h == nil || c == nil {

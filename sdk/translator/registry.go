@@ -77,13 +77,20 @@ func (r *Registry) TranslateRequest(from, to Format, model string, rawJSON []byt
 		}
 	}
 
+	hookTranslated := false
 	if hooks != nil {
 		body = hooks.NormalizeRequest(context.Background(), from, to, model, body, stream)
 		if fn == nil {
 			if translated, ok := hooks.TranslateRequest(context.Background(), from, to, model, body, stream); ok {
 				body = translated
+				hookTranslated = true
 			}
 		}
+	}
+	// Fail loud instead of silently forwarding an untranslated payload when a
+	// conversion between two different formats is actually required.
+	if fn == nil && !hookTranslated && from != to {
+		log.Warnf("translator: no request transform %s -> %s (model=%s); forwarding original payload", from, to, model)
 	}
 	return body
 }
@@ -166,6 +173,9 @@ func (r *Registry) TranslateStream(ctx context.Context, from, to Format, model s
 		}
 	}
 	if outputs == nil && !usedNativeTransform {
+		if from != to {
+			log.Warnf("translator: no stream response transform %s -> %s (model=%s); forwarding original payload", from, to, model)
+		}
 		outputs = [][]byte{body}
 	}
 	if hooks != nil {
@@ -190,12 +200,18 @@ func (r *Registry) TranslateNonStream(ctx context.Context, from, to Format, mode
 	if hooks != nil {
 		body = hooks.NormalizeResponseBefore(ctx, from, to, model, originalRequestRawJSON, requestRawJSON, body, false)
 	}
+	translated := false
 	if fn.NonStream != nil {
 		body = fn.NonStream(ctx, model, originalRequestRawJSON, requestRawJSON, body, param)
+		translated = true
 	} else if hooks != nil {
-		if translated, ok := hooks.TranslateResponse(ctx, from, to, model, originalRequestRawJSON, requestRawJSON, body, false); ok {
-			body = translated
+		if translatedBody, ok := hooks.TranslateResponse(ctx, from, to, model, originalRequestRawJSON, requestRawJSON, body, false); ok {
+			body = translatedBody
+			translated = true
 		}
+	}
+	if !translated && from != to {
+		log.Warnf("translator: no non-stream response transform %s -> %s (model=%s); forwarding original payload", from, to, model)
 	}
 	if hooks != nil {
 		body = hooks.NormalizeResponseAfter(ctx, from, to, model, originalRequestRawJSON, requestRawJSON, body, false)
@@ -212,6 +228,11 @@ func (r *Registry) TranslateTokenCount(ctx context.Context, from, to Format, cou
 		if fn, isOk := byTarget[from]; isOk && fn.TokenCount != nil {
 			return fn.TokenCount(ctx, count)
 		}
+	}
+	// Most pairs intentionally have no token-count transform, and count payloads
+	// are frequently already compatible, so this is debug-level to avoid log spam.
+	if from != to {
+		log.Debugf("translator: no token-count transform %s -> %s; forwarding original count payload", from, to)
 	}
 	return rawJSON
 }

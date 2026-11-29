@@ -42,6 +42,9 @@ func convertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 	// Max tokens
 	if maxTokens := root.Get("max_tokens"); maxTokens.Exists() {
 		out, _ = sjson.SetBytes(out, "max_tokens", maxTokens.Int())
+		// Newer OpenAI models require max_completion_tokens. Send both so the
+		// request works across legacy and current OpenAI-compatible upstreams.
+		out, _ = sjson.SetBytes(out, "max_completion_tokens", maxTokens.Int())
 	}
 
 	// Temperature
@@ -192,7 +195,7 @@ func convertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 					case "redacted_thinking":
 						// Explicitly ignore redacted_thinking - never map to reasoning_content (AC2)
 
-					case "text", "image":
+					case "text", "image", "document":
 						if contentItem, ok := convertClaudeContentPart(part); ok {
 							contentItems = append(contentItems, []byte(contentItem))
 						}
@@ -219,6 +222,9 @@ func convertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 						toolResultJSON := []byte(`{"role":"tool","tool_call_id":"","content":""}`)
 						toolResultJSON, _ = sjson.SetBytes(toolResultJSON, "tool_call_id", part.Get("tool_use_id").String())
 						toolResultContent, toolResultContentRaw := convertClaudeToolResultContent(part.Get("content"))
+						if part.Get("is_error").Bool() && !toolResultContentRaw {
+							toolResultContent = "Error: " + toolResultContent
+						}
 						if toolResultContentRaw {
 							toolResultJSON, _ = sjson.SetRawBytes(toolResultJSON, "content", []byte(toolResultContent))
 						} else {
@@ -337,10 +343,17 @@ func convertClaudeRequestToOpenAI(modelName string, inputRawJSON []byte, stream 
 			toolChoiceJSON := []byte(`{"type":"function","function":{"name":""}}`)
 			toolChoiceJSON, _ = sjson.SetBytes(toolChoiceJSON, "function.name", toolName)
 			out, _ = sjson.SetRawBytes(out, "tool_choice", toolChoiceJSON)
+		case "none":
+			out, _ = sjson.SetBytes(out, "tool_choice", "none")
 		default:
 			// Default to auto if not specified
 			out, _ = sjson.SetBytes(out, "tool_choice", "auto")
 		}
+	}
+
+	// Anthropic disable_parallel_tool_use maps to OpenAI parallel_tool_calls.
+	if tc := root.Get("tool_choice"); tc.Exists() && tc.Get("disable_parallel_tool_use").Bool() {
+		out, _ = sjson.SetBytes(out, "parallel_tool_calls", false)
 	}
 
 	// Handle user parameter (for tracking)
@@ -432,8 +445,47 @@ func convertClaudeContentPart(part gjson.Result) (string, bool) {
 
 		return string(imageContent), true
 
+	case "document":
+		source := part.Get("source")
+		if source.Get("type").String() != "base64" {
+			return "", false
+		}
+		mediaType := source.Get("media_type").String()
+		if mediaType == "" {
+			mediaType = "application/pdf"
+		}
+		data := source.Get("data").String()
+		if data == "" {
+			return "", false
+		}
+		title := strings.TrimSpace(part.Get("title").String())
+		if title == "" {
+			title = "document"
+		}
+		fileContent := []byte(`{"type":"file","file":{"filename":"","file_data":""}}`)
+		fileContent, _ = sjson.SetBytes(fileContent, "file.filename", title+documentExtension(mediaType))
+		fileContent, _ = sjson.SetBytes(fileContent, "file.file_data", "data:"+mediaType+";base64,"+data)
+		return string(fileContent), true
+
 	default:
 		return "", false
+	}
+}
+
+func documentExtension(mediaType string) string {
+	switch mediaType {
+	case "application/pdf":
+		return ".pdf"
+	case "text/plain":
+		return ".txt"
+	case "text/csv":
+		return ".csv"
+	case "application/json":
+		return ".json"
+	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+		return ".docx"
+	default:
+		return ".bin"
 	}
 }
 

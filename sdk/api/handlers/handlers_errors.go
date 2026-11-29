@@ -136,8 +136,11 @@ func (h *BaseAPIHandler) WriteErrorResponse(c *gin.Context, msg *interfaces.Erro
 
 	if !c.Writer.Written() {
 		c.Writer.Header().Set("Content-Type", "application/json")
+		c.Status(status)
 	}
-	c.Status(status)
+	// Once the response is committed (e.g. by non-streaming keep-alive
+	// heartbeats), the status is locked at 200 and any further status write is a
+	// superfluous WriteHeader; deliver the error as body only.
 	_, _ = c.Writer.Write(body)
 }
 
@@ -153,10 +156,12 @@ func writeDirectErrorResponse(c *gin.Context, status int, msg *interfaces.ErrorM
 	}
 	body := bytes.Clone(msg.Body)
 	appendAPIResponse(c, body)
-	if !c.Writer.Written() && c.Writer.Header().Get("Content-Type") == "" {
-		c.Writer.Header().Set("Content-Type", "application/json")
+	if !c.Writer.Written() {
+		if c.Writer.Header().Get("Content-Type") == "" {
+			c.Writer.Header().Set("Content-Type", "application/json")
+		}
+		c.Status(status)
 	}
-	c.Status(status)
 	_, _ = c.Writer.Write(body)
 }
 

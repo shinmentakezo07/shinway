@@ -192,8 +192,14 @@ func convertOpenAIStreamingChunkToAnthropic(rawJSON []byte, param *ConvertOpenAI
 			}
 		}
 
-		// Handle content delta
-		if content := delta.Get("content"); content.Exists() && content.String() != "" {
+		// Handle content delta. Refusal text arrives in delta.refusal for OpenAI
+		// models that decline; Anthropic has no separate refusal block type, so
+		// emit it as normal text alongside stop_reason=refusal.
+		content := delta.Get("content")
+		if !content.Exists() || content.String() == "" {
+			content = delta.Get("refusal")
+		}
+		if content.Exists() && content.String() != "" {
 			// Send content_block_start for text if not already sent
 			if !param.TextContentBlockStarted {
 				stopThinkingContentBlock(param, &results)
@@ -437,10 +443,15 @@ func convertOpenAINonStreamingToAnthropic(rawJSON []byte) [][]byte {
 			out, _ = sjson.SetRawBytes(out, "content.-1", block)
 		}
 
-		// Handle text content
-		if content := choice.Get("message.content"); content.Exists() && content.String() != "" {
+		// Handle text content. When the model refused, OpenAI places the text in
+		// message.refusal instead of message.content.
+		textContent := choice.Get("message.content").String()
+		if textContent == "" {
+			textContent = choice.Get("message.refusal").String()
+		}
+		if textContent != "" {
 			block := []byte(`{"type":"text","text":""}`)
-			block, _ = sjson.SetBytes(block, "text", content.String())
+			block, _ = sjson.SetBytes(block, "text", textContent)
 			out, _ = sjson.SetRawBytes(out, "content.-1", block)
 		}
 
@@ -497,7 +508,7 @@ func mapOpenAIFinishReasonToAnthropic(openAIReason string) string {
 	case "tool_calls":
 		return "tool_use"
 	case "content_filter":
-		return "end_turn" // Anthropic doesn't have direct equivalent
+		return "refusal"
 	case "function_call": // Legacy OpenAI
 		return "tool_use"
 	default:
@@ -703,6 +714,12 @@ func ConvertOpenAIResponseToClaudeNonStream(_ context.Context, _ string, origina
 					flushText()
 				} else if contentResult.Type == gjson.String {
 					textContent := contentResult.String()
+					if textContent == "" {
+						// OpenAI places refusal text in message.refusal rather
+						// than message.content. Anthropic represents refusals as
+						// normal text plus stop_reason=refusal.
+						textContent = message.Get("refusal").String()
+					}
 					if textContent != "" {
 						block := []byte(`{"type":"text","text":""}`)
 						block, _ = sjson.SetBytes(block, "text", textContent)

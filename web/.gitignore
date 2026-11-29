@@ -26,7 +26,11 @@ settings.local.json
 .codex
 .vscode/*
 !.vscode/extensions.json
+.idea/
 .idea
+*.iml
+*.ipr
+*.iws
 .DS_Store
 *.suo
 *.ntvs*

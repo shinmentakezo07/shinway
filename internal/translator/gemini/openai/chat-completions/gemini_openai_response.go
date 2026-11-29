@@ -247,16 +247,12 @@ func ConvertGeminiResponseToOpenAI(_ context.Context, _ string, originalRequestR
 			isFinalChunk := upstreamFinishReason != "" && usageExists
 
 			if isFinalChunk {
-				var finishReason string
-				if sawToolCall {
-					finishReason = "tool_calls"
-				} else if upstreamFinishReason == "MAX_TOKENS" {
-					finishReason = "max_tokens"
-				} else {
-					finishReason = "stop"
-				}
+				finishReason := mapGeminiFinishReason(upstreamFinishReason, sawToolCall)
 				template, _ = sjson.SetBytes(template, "choices.0.finish_reason", finishReason)
 				template, _ = sjson.SetBytes(template, "choices.0.native_finish_reason", strings.ToLower(upstreamFinishReason))
+			}
+			if annotations := geminiGroundingAnnotations(candidate); annotations != "" {
+				template, _ = sjson.SetRawBytes(template, "choices.0.delta.annotations", []byte(annotations))
 			}
 
 			responseStrings = append(responseStrings, template)
@@ -341,9 +337,9 @@ func ConvertGeminiResponseToOpenAINonStream(_ context.Context, _ string, origina
 			// Set the index for this choice.
 			choiceTemplate, _ = sjson.SetBytes(choiceTemplate, "index", candidate.Get("index").Int())
 
-			// Set finish reason.
+			// Set finish reason. The mapped value is applied after the parts loop
+			// so that tool calls and safety blocks are classified correctly.
 			if finishReasonResult := candidate.Get("finishReason"); finishReasonResult.Exists() {
-				choiceTemplate, _ = sjson.SetBytes(choiceTemplate, "finish_reason", strings.ToLower(finishReasonResult.String()))
 				choiceTemplate, _ = sjson.SetBytes(choiceTemplate, "native_finish_reason", strings.ToLower(finishReasonResult.String()))
 			}
 
@@ -412,6 +408,12 @@ func ConvertGeminiResponseToOpenAINonStream(_ context.Context, _ string, origina
 			if hasFunctionCall {
 				choiceTemplate, _ = sjson.SetBytes(choiceTemplate, "finish_reason", "tool_calls")
 				choiceTemplate, _ = sjson.SetBytes(choiceTemplate, "native_finish_reason", "tool_calls")
+			} else if finishReasonResult := candidate.Get("finishReason"); finishReasonResult.Exists() {
+				choiceTemplate, _ = sjson.SetBytes(choiceTemplate, "finish_reason", mapGeminiFinishReason(finishReasonResult.String(), false))
+			}
+
+			if annotations := geminiGroundingAnnotations(candidate); annotations != "" {
+				choiceTemplate, _ = sjson.SetRawBytes(choiceTemplate, "message.annotations", []byte(annotations))
 			}
 
 			// Append the constructed choice to the main choices array.
@@ -421,4 +423,50 @@ func ConvertGeminiResponseToOpenAINonStream(_ context.Context, _ string, origina
 	}
 
 	return template
+}
+
+// mapGeminiFinishReason converts a Gemini finishReason into the OpenAI Chat
+// Completions vocabulary. Gemini's MAX_TOKENS maps to length, and safety-related
+// reasons map to content_filter.
+func mapGeminiFinishReason(native string, sawToolCall bool) string {
+	if sawToolCall {
+		return "tool_calls"
+	}
+	switch strings.ToUpper(native) {
+	case "MAX_TOKENS":
+		return "length"
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+		return "content_filter"
+	default:
+		return "stop"
+	}
+}
+
+// geminiGroundingAnnotations converts groundingChunks web results into OpenAI
+// url_citation annotations so grounded answers keep their sources.
+func geminiGroundingAnnotations(candidate gjson.Result) string {
+	chunks := candidate.Get("groundingMetadata.groundingChunks")
+	if !chunks.IsArray() || len(chunks.Array()) == 0 {
+		return ""
+	}
+	var items []string
+	chunks.ForEach(func(_, chunk gjson.Result) bool {
+		web := chunk.Get("web")
+		if !web.Exists() {
+			return true
+		}
+		uri := web.Get("uri").String()
+		if uri == "" {
+			return true
+		}
+		annotation := []byte(`{"type":"url_citation","url":"","title":""}`)
+		annotation, _ = sjson.SetBytes(annotation, "url", uri)
+		annotation, _ = sjson.SetBytes(annotation, "title", web.Get("title").String())
+		items = append(items, string(annotation))
+		return true
+	})
+	if len(items) == 0 {
+		return ""
+	}
+	return "[" + strings.Join(items, ",") + "]"
 }

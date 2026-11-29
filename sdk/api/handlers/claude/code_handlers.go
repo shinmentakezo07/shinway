@@ -240,8 +240,10 @@ func (h *ClaudeCodeAPIHandler) handleStreamingResponse(c *gin.Context, rawJSON [
 	setSSEHeaders := func() {
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
-		c.Header("Connection", "keep-alive")
 		c.Header("Access-Control-Allow-Origin", "*")
+		// Disable proxy (nginx and friends) response buffering so SSE chunks are
+		// forwarded as they are written.
+		c.Header("X-Accel-Buffering", "no")
 	}
 
 	// Peek at the first chunk to determine success or failure before setting headers
@@ -390,10 +392,12 @@ func (h *ClaudeCodeAPIHandler) WriteErrorResponse(c *gin.Context, msg *interface
 		}
 		body := bytes.Clone(msg.Body)
 		appendClaudeAPIResponse(c, body)
-		if !c.Writer.Written() && c.Writer.Header().Get("Content-Type") == "" {
-			c.Writer.Header().Set("Content-Type", "application/json")
+		if !c.Writer.Written() {
+			if c.Writer.Header().Get("Content-Type") == "" {
+				c.Writer.Header().Set("Content-Type", "application/json")
+			}
+			c.Status(status)
 		}
-		c.Status(status)
 		_, _ = c.Writer.Write(body)
 		return
 	}
@@ -416,8 +420,10 @@ func (h *ClaudeCodeAPIHandler) WriteErrorResponse(c *gin.Context, msg *interface
 	appendClaudeAPIResponse(c, body)
 	if !c.Writer.Written() {
 		c.Writer.Header().Set("Content-Type", "application/json")
+		c.Status(status)
 	}
-	c.Status(status)
+	// Response already committed by non-streaming keep-alive heartbeats: the
+	// status stays 200, so the error is delivered as body only.
 	_, _ = c.Writer.Write(body)
 }
 

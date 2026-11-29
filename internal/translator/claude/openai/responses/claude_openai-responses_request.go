@@ -14,6 +14,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
 	"github.com/shinmentakezo07/shinway/v7/internal/translator/common"
 	"github.com/shinmentakezo07/shinway/v7/internal/util"
+	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -465,7 +466,10 @@ func convertOpenAIResponsesRequestToClaude(modelName string, inputRawJSON []byte
 			case "auto":
 				out, _ = sjson.SetRawBytes(out, "tool_choice", []byte(`{"type":"auto"}`))
 			case "none":
-				// Leave unset; implies no tools
+				// Anthropic defaults to auto when tools are present. Remove the
+				// tool definitions to make "none" authoritative.
+				out, _ = sjson.DeleteBytes(out, "tools")
+				out, _ = sjson.DeleteBytes(out, "tool_choice")
 			case "required":
 				if len(includedToolNames) > 0 {
 					out, _ = sjson.SetRawBytes(out, "tool_choice", []byte(`{"type":"any"}`))
@@ -491,7 +495,66 @@ func convertOpenAIResponsesRequestToClaude(modelName string, inputRawJSON []byte
 		}
 	}
 
+	// OpenAI parallel_tool_calls=false maps to Anthropic's
+	// tool_choice.disable_parallel_tool_use when tools remain available.
+	if parallel := root.Get("parallel_tool_calls"); parallel.Exists() && !parallel.Bool() {
+		if tc := gjson.GetBytes(out, "tool_choice"); tc.Exists() && tc.IsObject() {
+			out, _ = sjson.SetBytes(out, "tool_choice.disable_parallel_tool_use", true)
+		} else if gjson.GetBytes(out, "tools").Exists() {
+			out, _ = sjson.SetRawBytes(out, "tool_choice", []byte(`{"type":"auto","disable_parallel_tool_use":true}`))
+		}
+	}
+
+	// OpenAI Responses structured outputs: text.format -> output_config.format.
+	out = applyResponsesTextFormatToClaude(out, root)
+
 	return out
+}
+
+// applyResponsesTextFormatToClaude maps Responses text.format onto Anthropic's
+// structured-output controls. json_schema maps directly; json_object has no
+// schema, so a system instruction asks for JSON-only output.
+func applyResponsesTextFormatToClaude(out []byte, root gjson.Result) []byte {
+	format := root.Get("text.format")
+	if !format.Exists() {
+		return out
+	}
+	switch strings.ToLower(strings.TrimSpace(format.Get("type").String())) {
+	case "json_schema":
+		schema := format.Get("schema")
+		if !schema.Exists() {
+			schema = format.Get("json_schema.schema")
+		}
+		if !schema.Exists() || !schema.IsObject() {
+			return out
+		}
+		claudeFormat := []byte(`{"type":"json_schema","schema":{}}`)
+		claudeFormat, _ = sjson.SetRawBytes(claudeFormat, "schema", []byte(schema.Raw))
+		out, _ = sjson.SetRawBytes(out, "output_config.format", claudeFormat)
+	case "json_object":
+		out = appendResponsesClaudeSystemText(out, "Return only a valid JSON object and no other text.")
+	}
+	return out
+}
+
+// appendResponsesClaudeSystemText appends a text block to the top-level Claude
+// system array without disturbing the existing instructions or messages.
+func appendResponsesClaudeSystemText(out []byte, text string) []byte {
+	block := []byte(`{"type":"text","text":""}`)
+	block, _ = sjson.SetBytes(block, "text", text)
+	var blocks [][]byte
+	if system := gjson.GetBytes(out, "system"); system.IsArray() {
+		system.ForEach(func(_, value gjson.Result) bool {
+			blocks = append(blocks, []byte(value.Raw))
+			return true
+		})
+	} else if system.Type == gjson.String && system.String() != "" {
+		existing := []byte(`{"type":"text","text":""}`)
+		existing, _ = sjson.SetBytes(existing, "text", system.String())
+		blocks = append(blocks, existing)
+	}
+	blocks = append(blocks, block)
+	return common.SetRawArrayItems(out, "system", blocks)
 }
 
 func convertResponsesReasoningToClaudeThinking(item gjson.Result, preserveEmptyThinkingBlocks ...bool) []byte {
@@ -649,6 +712,7 @@ func convertResponsesToolToClaudeTools(tool gjson.Result, toolNameMap map[string
 			return nil
 		}
 		if isUnsupportedOpenAIBuiltinToolType(toolType) {
+			log.Warnf("claude responses translator: dropping unsupported builtin tool type %q", toolType)
 			return nil
 		}
 		if tool.Get("name").String() != "" {

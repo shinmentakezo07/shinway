@@ -53,11 +53,17 @@ GEMINI.md
 .agents
 .agents/*
 .opencode/*
-.idea/*
 .beads/*
 .bmad/*
 _bmad/*
 _bmad-output/*
+
+# JetBrains IDEs (.idea folders are local editor state)
+.idea/
+.idea
+*.iml
+*.ipr
+*.iws
 
 # macOS
 .DS_Store

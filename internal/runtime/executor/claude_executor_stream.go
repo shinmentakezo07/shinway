@@ -16,7 +16,26 @@ import (
 	sdktranslator "github.com/shinmentakezo07/shinway/v7/sdk/translator"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
+
+// normalizeClaudeEventPayload injects the SSE event name into the JSON payload
+// when the upstream omitted the redundant "type" field. Some gateways preserve
+// "event: content_block_delta" but strip the in-body type, which otherwise
+// causes the translators to drop every event.
+func normalizeClaudeEventPayload(eventName string, payload []byte) []byte {
+	if eventName == "" || len(payload) == 0 || !gjson.ValidBytes(payload) {
+		return payload
+	}
+	if gjson.GetBytes(payload, "type").String() != "" {
+		return payload
+	}
+	updated, err := sjson.SetBytes(payload, "type", eventName)
+	if err != nil {
+		return payload
+	}
+	return updated
+}
 
 // maxClaudeStreamLineBytes bounds per-line buffering. Real SSE lines (tool
 // calls, text deltas) are small; 8 MiB covers pathological single-line
@@ -239,17 +258,25 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 			return
 		}
 
-		// For other formats, use translation
+		// For other formats, use translation. Assemble complete SSE events so
+		// multi-line data fields are joined and a missing JSON "type" can be
+		// recovered from the SSE event name.
 		scanner := claudeStreamScanner(decodedBody)
 		var param any
-		for scanner.Scan() {
-			line := scanner.Bytes()
-			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
-			if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
-				reporter.Publish(ctx, detail)
+		var eventName string
+		var dataLines [][]byte
+		flushEvent := func() bool {
+			if len(dataLines) == 0 {
+				eventName = ""
+				return true
 			}
-			line = restoreClaudeOAuthToolNamesFromStreamLine(line, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
-			line = e.restoreResponseModel(line, req.Model)
+			payload := bytes.Join(dataLines, []byte("\n"))
+			dataLines = dataLines[:0]
+			payload = normalizeClaudeEventPayload(eventName, payload)
+			eventName = ""
+			raw := make([]byte, 0, len(payload)+6)
+			raw = append(raw, "data: "...)
+			raw = append(raw, payload...)
 			chunks := sdktranslator.TranslateStream(
 				ctx,
 				to,
@@ -257,16 +284,49 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 				req.Model,
 				opts.OriginalRequest,
 				bodyForTranslation,
-				bytes.Clone(line),
+				raw,
 				&param,
 			)
 			for i := range chunks {
 				select {
 				case out <- shinwayexecutor.StreamChunk{Payload: chunks[i]}:
 				case <-ctx.Done():
-					return
+					return false
 				}
 			}
+			return true
+		}
+		for scanner.Scan() {
+			line := scanner.Bytes()
+			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
+			line = restoreClaudeOAuthToolNamesFromStreamLine(line, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
+			line = e.restoreResponseModel(line, req.Model)
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) == 0 {
+				if !flushEvent() {
+					return
+				}
+				continue
+			}
+			if bytes.HasPrefix(trimmed, []byte("event:")) {
+				// A new event starts. Flush any prior event that lacked a blank
+				// line, then remember the name for type recovery.
+				if len(dataLines) > 0 && !flushEvent() {
+					return
+				}
+				eventName = strings.TrimSpace(string(trimmed[len("event:"):]))
+				continue
+			}
+			if !bytes.HasPrefix(trimmed, []byte("data:")) {
+				continue
+			}
+			if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
+				reporter.Publish(ctx, detail)
+			}
+			dataLines = append(dataLines, bytes.TrimSpace(trimmed[len("data:"):]))
+		}
+		if !flushEvent() {
+			return
 		}
 		if errScan := scanner.Err(); errScan != nil {
 			helps.RecordAPIResponseError(ctx, e.cfg, errScan)
