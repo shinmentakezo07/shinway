@@ -9,6 +9,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
 	"github.com/shinmentakezo07/shinway/v7/internal/logging"
 	"github.com/shinmentakezo07/shinway/v7/internal/pluginhost"
+	"github.com/shinmentakezo07/shinway/v7/internal/registry"
 	"github.com/shinmentakezo07/shinway/v7/sdk/api/handlers"
 	"github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 )
@@ -26,6 +27,7 @@ type serverOptionConfig struct {
 	postAuthPersistHook   auth.PostAuthHook
 	pluginHost            *pluginhost.Host
 	configReloadHook      func(context.Context, *config.Config)
+	authModelsRefreshHook func(context.Context, *auth.Auth, bool) []*registry.ModelInfo
 	exampleAPIKeySafeMode bool
 }
 
@@ -117,6 +119,15 @@ func WithPostAuthPersistHook(hook auth.PostAuthHook) ServerOption {
 func WithPluginHost(host *pluginhost.Host) ServerOption {
 	return func(cfg *serverOptionConfig) {
 		cfg.pluginHost = host
+	}
+}
+
+// WithAuthModelsRefreshHook registers a callback used to re-register one auth's
+// models. The bool requests a forced upstream catalog refresh; the returned
+// models, when present, are the provider catalog fetched by that refresh.
+func WithAuthModelsRefreshHook(hook func(context.Context, *auth.Auth, bool) []*registry.ModelInfo) ServerOption {
+	return func(cfg *serverOptionConfig) {
+		cfg.authModelsRefreshHook = hook
 	}
 }
 

@@ -54,7 +54,8 @@
     "model_alias_placeholder": "Model alias (optional)",
     "invalid_provider_index": "Invalid provider index.",
     "unsaved_changes_title": "Unsaved changes",
-    "unsaved_changes_message": "You have unsaved changes. Leaving now will discard them. Do you want to leave?"
+    "unsaved_changes_message": "You have unsaved changes. Leaving now will discard them. Do you want to leave?",
+    "saving": "Saving..."
   },
   "title": {
     "login": "CLI Proxy API Management Center",
@@ -403,7 +404,15 @@
     "quota_refresh_single": "Refresh quota",
     "quota_refresh_hint": "Refresh quota only for this credential",
     "quota_refresh_success": "Quota refreshed for \"{{name}}\"",
-    "quota_refresh_failed": "Failed to refresh quota for \"{{name}}\": {{message}}"
+    "quota_refresh_failed": "Failed to refresh quota for \"{{name}}\": {{message}}",
+    "models_fetch_button": "Fetch model IDs",
+    "models_fetching": "Fetching...",
+    "models_fetch_done": "Fetched the latest model IDs",
+    "models_manual_label": "Custom model IDs (one per line; empty uses the upstream catalog)",
+    "models_manual_placeholder": "model-id-1\nmodel-id-2",
+    "models_saved": "Model IDs saved",
+    "models_save_failed": "Failed to save model IDs",
+    "saving": "Saving..."
   },
   "antigravity_subscription": {
     "plan_unknown": "Unknown",

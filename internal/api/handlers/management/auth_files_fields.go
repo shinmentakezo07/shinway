@@ -319,6 +319,10 @@ func (h *Handler) PatchAuthFileFields(c *gin.Context) {
 		return
 	}
 
+	if _, touched := touchedRoots["models"]; touched && h.authModelsRefreshHook != nil {
+		h.authModelsRefreshHook(ctx, targetAuth, false)
+	}
+
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 

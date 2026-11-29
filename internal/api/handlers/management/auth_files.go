@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -171,32 +172,84 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "name is required"})
 		return
 	}
+	targetAuth, _ := h.lookupAuthFile(name, "")
+	c.JSON(200, gin.H{
+		"models":        authFileModelsPayload(targetAuth, name),
+		"manual_models": manualModelsForAuth(targetAuth),
+	})
+}
 
-	// Try to find auth ID via authManager
-	var authID string
-	if h.authManager != nil {
-		auths := h.authManager.List()
-		for _, auth := range auths {
-			if auth.FileName == name || auth.ID == name {
-				authID = auth.ID
-				break
-			}
+// RefreshAuthFileModels re-registers one credential's models from its provider,
+// forcing a live catalog fetch when the provider supports one (Free Pi).
+func (h *Handler) RefreshAuthFileModels(c *gin.Context) {
+	if h.authManager == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "core auth manager unavailable"})
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if errBind := c.ShouldBindJSON(&req); errBind != nil || strings.TrimSpace(req.Name) == "" {
+		req.Name = c.Query("name")
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "name is required"})
+		return
+	}
+	targetAuth, ok := h.lookupAuthFile(name, "")
+	if !ok || targetAuth == nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "auth file not found"})
+		return
+	}
+	var models []gin.H
+	if h.authModelsRefreshHook != nil {
+		if catalog := h.authModelsRefreshHook(c.Request.Context(), targetAuth, true); len(catalog) > 0 {
+			models = modelInfoPayload(catalog)
 		}
 	}
+	if models == nil {
+		models = authFileModelsPayload(targetAuth, name)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"models":        models,
+		"manual_models": manualModelsForAuth(targetAuth),
+	})
+}
 
+func manualModelsForAuth(auth *coreauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	if auth.Attributes != nil {
+		if val := strings.TrimSpace(auth.Attributes["models"]); val != "" {
+			return val
+		}
+	}
+	if auth.Metadata != nil {
+		if val, ok := auth.Metadata["models"].(string); ok {
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
+}
+
+func authFileModelsPayload(targetAuth *coreauth.Auth, name string) []gin.H {
+	authID := ""
+	if targetAuth != nil {
+		authID = targetAuth.ID
+	}
 	if authID == "" {
 		authID = name // fallback to filename as ID
 	}
+	models := registry.GetGlobalRegistry().GetModelsForClient(authID)
+	return modelInfoPayload(models)
+}
 
-	// Get models from registry
-	reg := registry.GetGlobalRegistry()
-	models := reg.GetModelsForClient(authID)
-
+func modelInfoPayload(models []*registry.ModelInfo) []gin.H {
 	result := make([]gin.H, 0, len(models))
 	for _, m := range models {
-		entry := gin.H{
-			"id": m.ID,
-		}
+		entry := gin.H{"id": m.ID}
 		if m.DisplayName != "" {
 			entry["display_name"] = m.DisplayName
 		}
@@ -208,8 +261,7 @@ func (h *Handler) GetAuthFileModels(c *gin.Context) {
 		}
 		result = append(result, entry)
 	}
-
-	c.JSON(200, gin.H{"models": result})
+	return result
 }
 
 // List auth files from disk when the auth manager is unavailable.

@@ -177,11 +177,16 @@ export function AuthFilesPage() {
     modelsModalOpen,
     modelsLoading,
     modelsList,
+    modelsManual,
+    modelsSaving,
+    modelsFetching,
     modelsFileName,
     modelsFileType,
     modelsError,
     showModels,
     closeModelsModal,
+    saveManualModels,
+    fetchModels,
   } = useAuthFilesModels();
 
   const {
@@ -972,9 +977,14 @@ export function AuthFilesPage() {
         loading={modelsLoading}
         error={modelsError}
         models={modelsList}
+        manualModels={modelsManual}
+        saving={modelsSaving}
+        fetching={modelsFetching}
         excluded={excluded}
         onClose={closeModelsModal}
         onCopyText={copyTextWithNotification}
+        onSaveModels={saveManualModels}
+        onFetchModels={fetchModels}
       />
 
       <AuthFilesPrefixProxyEditorModal

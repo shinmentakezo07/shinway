@@ -18,6 +18,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
 	"github.com/shinmentakezo07/shinway/v7/internal/pluginhost"
 	"github.com/shinmentakezo07/shinway/v7/internal/pluginstore"
+	"github.com/shinmentakezo07/shinway/v7/internal/registry"
 	sdkAuth "github.com/shinmentakezo07/shinway/v7/sdk/auth"
 	coreauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	log "github.com/sirupsen/logrus"
@@ -56,6 +57,7 @@ type Handler struct {
 	postAuthPersistHook     coreauth.PostAuthHook
 	pluginHost              *pluginhost.Host
 	configReloadHook        func(context.Context, *config.Config)
+	authModelsRefreshHook   func(context.Context, *coreauth.Auth, bool) []*registry.ModelInfo
 	pluginStoreRegistryURL  string
 	pluginStoreHTTPClient   pluginstore.HTTPDoer
 	pluginReleaseCacheMu    sync.Mutex
@@ -257,6 +259,12 @@ func (h *Handler) SetPostAuthHook(hook coreauth.PostAuthHook) {
 // SetPostAuthPersistHook registers a hook to be called after auth persistence.
 func (h *Handler) SetPostAuthPersistHook(hook coreauth.PostAuthHook) {
 	h.postAuthPersistHook = hook
+}
+
+// SetAuthModelsRefreshHook registers a callback that re-registers an auth's
+// models in the global registry. forceCatalog asks for a fresh upstream catalog.
+func (h *Handler) SetAuthModelsRefreshHook(hook func(context.Context, *coreauth.Auth, bool) []*registry.ModelInfo) {
+	h.authModelsRefreshHook = hook
 }
 
 // Middleware enforces access control for management endpoints.

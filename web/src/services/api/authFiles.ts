@@ -20,7 +20,29 @@ export type AuthFileFieldsPatch = {
   using_api?: boolean;
   note?: string;
   expired?: string;
+  models?: string;
 };
+export type AuthFileModelEntry = {
+  id: string;
+  display_name?: string;
+  type?: string;
+  owned_by?: string;
+};
+export type AuthFileModelsResult = {
+  models: AuthFileModelEntry[];
+  manualModels: string;
+};
+
+const normalizeModelsResult = (data: Record<string, unknown>): AuthFileModelsResult => {
+  const rawModels = Array.isArray(data.models) ? data.models : [];
+  const models = rawModels.filter(
+    (item): item is AuthFileModelEntry =>
+      typeof item === 'object' && item !== null && typeof (item as { id?: unknown }).id === 'string'
+  );
+  const manual = data.manual_models;
+  return { models, manualModels: typeof manual === 'string' ? manual : '' };
+};
+
 type AuthFileBatchFailure = { name: string; error: string };
 type AuthFileBatchUploadResponse = {
   status?: string;
@@ -454,16 +476,19 @@ export const authFilesApi = {
   },
 
   // 获取认证凭证支持的模型
-  async getModelsForAuthFile(
-    name: string
-  ): Promise<{ id: string; display_name?: string; type?: string; owned_by?: string }[]> {
+  async getModelsForAuthFile(name: string): Promise<AuthFileModelsResult> {
     const data = await apiClient.get<Record<string, unknown>>(
       `/auth-files/models?name=${encodeURIComponent(name)}`
     );
-    const models = data.models ?? data['models'];
-    return Array.isArray(models)
-      ? (models as { id: string; display_name?: string; type?: string; owned_by?: string }[])
-      : [];
+    return normalizeModelsResult(data);
+  },
+
+  // 重新拉取认证凭证的模型列表（Free Pi 会强制刷新上游目录）
+  async refreshModelsForAuthFile(name: string): Promise<AuthFileModelsResult> {
+    const data = await apiClient.post<Record<string, unknown>>('/auth-files/models/refresh', {
+      name,
+    });
+    return normalizeModelsResult(data);
   },
 
   // 获取指定 channel 的模型定义

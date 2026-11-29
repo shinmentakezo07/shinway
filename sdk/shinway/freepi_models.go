@@ -44,6 +44,15 @@ var freepiCatalogCache struct {
 	fetchedAt time.Time
 }
 
+// invalidateFreePiCatalogCache drops the memoized catalog so the next model
+// registration performs a live upstream fetch.
+func invalidateFreePiCatalogCache() {
+	freepiCatalogCache.Lock()
+	freepiCatalogCache.models = nil
+	freepiCatalogCache.fetchedAt = time.Time{}
+	freepiCatalogCache.Unlock()
+}
+
 // fetchFreePiModels returns the live Free Pi model catalog, falling back to the
 // last good cached result when the network fetch fails.
 func (s *Service) fetchFreePiModels(ctx context.Context, auth *coreauth.Auth) []*registry.ModelInfo {

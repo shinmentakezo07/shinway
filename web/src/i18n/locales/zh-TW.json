@@ -54,7 +54,8 @@
     "model_alias_placeholder": "模型別名（選填）",
     "invalid_provider_index": "無效的供應商索引。",
     "unsaved_changes_title": "未儲存的變更",
-    "unsaved_changes_message": "你有未儲存的變更，離開後將遺失這些變更。確定要離開嗎？"
+    "unsaved_changes_message": "你有未儲存的變更，離開後將遺失這些變更。確定要離開嗎？",
+    "saving": "儲存中..."
   },
   "title": {
     "login": "CLI Proxy API Management Center",
@@ -403,7 +404,15 @@
     "quota_refresh_single": "重新整理配額",
     "quota_refresh_hint": "僅重新整理該驗證檔案的配額",
     "quota_refresh_success": "已重新整理「{{name}}」的配額",
-    "quota_refresh_failed": "重新整理「{{name}}」的配額失敗：{{message}}"
+    "quota_refresh_failed": "重新整理「{{name}}」的配額失敗：{{message}}",
+    "models_fetch_button": "取得模型 ID",
+    "models_fetching": "取得中...",
+    "models_fetch_done": "已取得最新模型 ID",
+    "models_manual_label": "自訂模型 ID（每行一個，留空則使用上游目錄）",
+    "models_manual_placeholder": "model-id-1\nmodel-id-2",
+    "models_saved": "模型 ID 已儲存",
+    "models_save_failed": "儲存模型 ID 失敗",
+    "saving": "儲存中..."
   },
   "antigravity_subscription": {
     "plan_unknown": "未知",

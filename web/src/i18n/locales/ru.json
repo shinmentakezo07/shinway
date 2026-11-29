@@ -54,7 +54,8 @@
     "model_alias_placeholder": "Псевдоним модели (необязательно)",
     "invalid_provider_index": "Неверный индекс провайдера.",
     "unsaved_changes_title": "Несохранённые изменения",
-    "unsaved_changes_message": "У вас есть несохранённые изменения. Если вы уйдёте, они будут потеряны. Выйти?"
+    "unsaved_changes_message": "У вас есть несохранённые изменения. Если вы уйдёте, они будут потеряны. Выйти?",
+    "saving": "Сохранение..."
   },
   "title": {
     "login": "Центр управления CLI Proxy API",
@@ -396,7 +397,15 @@
     "quota_refresh_single": "Обновить квоту",
     "quota_refresh_hint": "Обновить квоту только для этих учётных данных",
     "quota_refresh_success": "Квота для \"{{name}}\" обновлена",
-    "quota_refresh_failed": "Не удалось обновить квоту для \"{{name}}\": {{message}}"
+    "quota_refresh_failed": "Не удалось обновить квоту для \"{{name}}\": {{message}}",
+    "models_fetch_button": "Получить ID моделей",
+    "models_fetching": "Получение...",
+    "models_fetch_done": "Получены актуальные ID моделей",
+    "models_manual_label": "Свои ID моделей (по одному в строке; пусто — каталог провайдера)",
+    "models_manual_placeholder": "model-id-1\nmodel-id-2",
+    "models_saved": "ID моделей сохранены",
+    "models_save_failed": "Не удалось сохранить ID моделей",
+    "saving": "Сохранение..."
   },
   "antigravity_subscription": {
     "plan_unknown": "Неизвестно",

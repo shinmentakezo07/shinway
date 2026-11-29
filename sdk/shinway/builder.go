@@ -6,6 +6,7 @@ package shinway
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	configaccess "github.com/shinmentakezo07/shinway/v7/internal/access/config_access"
 	"github.com/shinmentakezo07/shinway/v7/internal/api"
@@ -287,6 +288,19 @@ func (b *Builder) Build() (*Service, error) {
 		api.WithPluginHost(pluginHost),
 		api.WithConfigReloadHook(func(_ context.Context, _ *config.Config) {
 			service.reloadConfigFromWatcher()
+		}),
+		api.WithAuthModelsRefreshHook(func(ctx context.Context, auth *coreauth.Auth, forceCatalog bool) []*ModelInfo {
+			isFreePi := forceCatalog && auth != nil && strings.EqualFold(strings.TrimSpace(auth.Provider), "freepi")
+			if isFreePi {
+				invalidateFreePiCatalogCache()
+			}
+			service.refreshModelRegistrationForAuthWithContext(ctx, auth, nil)
+			if isFreePi {
+				// Return the freshly fetched upstream catalog (not the registered
+				// override) so the UI can present IDs to choose from.
+				return service.fetchFreePiModels(ctx, auth)
+			}
+			return nil
 		}),
 	)
 	return service, nil

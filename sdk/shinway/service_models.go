@@ -316,6 +316,10 @@ func (s *Service) registerModelsForAuthWithCache(ctx context.Context, a *coreaut
 	if ctx.Err() != nil {
 		return
 	}
+	if override := manualModelOverride(a); override != "" {
+		models = buildManualModels(override, provider, models)
+		models = applyExcludedModels(models, excluded)
+	}
 	models = applyOAuthModelAliasForAuth(s.cfg, provider, authKind, a.Attributes, models)
 	if ctx.Err() != nil {
 		return
@@ -628,6 +632,65 @@ func applyExcludedModels(models []*ModelInfo, excluded []string) []*ModelInfo {
 		}
 	}
 	return filtered
+}
+
+// manualModelOverride returns the operator-supplied model ID list for an auth,
+// from the "models" attribute (auth files) or metadata (runtime auths).
+func manualModelOverride(a *coreauth.Auth) string {
+	if a == nil {
+		return ""
+	}
+	if a.Attributes != nil {
+		if val := strings.TrimSpace(a.Attributes["models"]); val != "" {
+			return val
+		}
+	}
+	if a.Metadata != nil {
+		if val, ok := a.Metadata["models"].(string); ok {
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
+}
+
+// buildManualModels replaces a credential's model list with operator-supplied
+// IDs, preserving display metadata for IDs that exist in the fetched catalog.
+func buildManualModels(spec, provider string, base []*ModelInfo) []*ModelInfo {
+	known := make(map[string]*ModelInfo, len(base))
+	for _, model := range base {
+		if model == nil {
+			continue
+		}
+		known[strings.ToLower(strings.TrimSpace(model.ID))] = model
+	}
+	out := make([]*ModelInfo, 0, 8)
+	seen := make(map[string]struct{}, 8)
+	for _, id := range strings.FieldsFunc(spec, func(r rune) bool {
+		return r == ',' || r == '\n' || r == '\r' || r == ';'
+	}) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		key := strings.ToLower(id)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		if model, ok := known[key]; ok {
+			copied := *model
+			copied.ID = id
+			out = append(out, &copied)
+			continue
+		}
+		out = append(out, &ModelInfo{
+			ID:      id,
+			Object:  "model",
+			OwnedBy: provider,
+			Type:    provider,
+		})
+	}
+	return out
 }
 
 func applyModelPrefixes(models []*ModelInfo, prefix string, forceModelPrefix bool) []*ModelInfo {
