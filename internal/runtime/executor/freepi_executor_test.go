@@ -1,10 +1,12 @@
 package executor
 
-import (
-	"encoding/json"
-	"strings"
-	"testing"
-)
+ import (
+ 	"encoding/json"
+ 	"strings"
+ 	"testing"
+
+ 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+ )
 
 func validJSON(t *testing.T, payload []byte) {
 	t.Helper()
@@ -91,6 +93,84 @@ func TestFreePiOwnerRefusalDetection(t *testing.T) {
 	}
 	if isFreePiOwnerRefusal(errString("rate limited")) {
 		t.Fatal("false positive")
+	}
+}
+
+func TestFreePiOwnerRefusalBodyDetection(t *testing.T) {
+	refusal := []byte(`{"id":"chatcmpl-freepi-abc","choices":[{"message":{"role":"assistant","content":"This conversation belongs to another free-pi account. Sharing or rotating accounts isn't allowed."}}]}`)
+	if !isFreePiOwnerRefusalBody(refusal) {
+		t.Fatalf("expected refusal body to be detected")
+	}
+	normal := []byte(`{"id":"chatcmpl-123","choices":[{"message":{"role":"assistant","content":"Here is the weather in Paris."}}]}`)
+	if isFreePiOwnerRefusalBody(normal) {
+		t.Fatalf("expected normal body to pass")
+	}
+	if isFreePiOwnerRefusalBody(nil) {
+		t.Fatalf("empty payload must not match")
+	}
+}
+
+func TestFreePiConcurrentDetection(t *testing.T) {
+	if !isFreePiConcurrent(errString(`{"code":"concurrent","message":"busy"}`)) {
+		t.Fatalf("expected plain concurrent to match")
+	}
+	if isFreePiConcurrent(errString(`{"code":"concurrent_session","message":"4 sessions"}`)) {
+		t.Fatalf("concurrent_session must not match plain concurrent")
+	}
+	if !isFreePiConcurrentSession(errString(`{"code":"concurrent_session"}`)) {
+		t.Fatalf("expected concurrent_session to match")
+	}
+	if isFreePiConcurrent(nil) {
+		t.Fatalf("nil error must not match")
+	}
+}
+
+func TestFreePiRefusalPeekDetectsRefusalAcrossChunks(t *testing.T) {
+	src := make(chan shinwayexecutor.StreamChunk, 3)
+	src <- shinwayexecutor.StreamChunk{Payload: []byte(`data: {"choices":[{"delta":{"content":"This conversation bel`)}
+	src <- shinwayexecutor.StreamChunk{Payload: []byte(`ongs to another free-pi account."}]}`)}
+	src <- shinwayexecutor.StreamChunk{Payload: []byte("later junk")}
+	close(src)
+
+	buffered, refused, open := freePiRefusalPeek(src)
+	if !refused {
+		t.Fatalf("expected refusal to be detected")
+	}
+	if len(buffered) != 2 {
+		t.Fatalf("expected 2 buffered chunks, got %d", len(buffered))
+	}
+	_ = open
+}
+
+func TestFreePiRefusalPeekPassesNormalStream(t *testing.T) {
+	src := make(chan shinwayexecutor.StreamChunk, 1)
+ 	src <- shinwayexecutor.StreamChunk{Payload: []byte(`data: {"choices":[{"delta":{"content":"Hello"}}]}`)}
+	close(src)
+
+	buffered, refused, open := freePiRefusalPeek(src)
+	if refused {
+		t.Fatalf("normal stream must not be flagged")
+	}
+	if open {
+		t.Fatalf("closed source must report open=false")
+	}
+	if len(buffered) != 1 || string(buffered[0].Payload) != "data: {\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}" {
+		t.Fatalf("buffered chunks wrong: %#v", buffered)
+	}
+}
+
+func TestFreePiReplayChunksForwardsRest(t *testing.T) {
+	rest := make(chan shinwayexecutor.StreamChunk, 1)
+	rest <- shinwayexecutor.StreamChunk{Payload: []byte("tail")}
+	close(rest)
+
+	result := replayFreePiChunks(nil, []shinwayexecutor.StreamChunk{{Payload: []byte("head")}}, rest)
+	var got []string
+	for chunk := range result.Chunks {
+		got = append(got, string(chunk.Payload))
+	}
+	if len(got) != 2 || got[0] != "head" || got[1] != "tail" {
+		t.Fatalf("replay order wrong: %#v", got)
 	}
 }
 
