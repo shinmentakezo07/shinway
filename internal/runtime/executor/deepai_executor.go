@@ -276,7 +276,11 @@ func (e *DeepAIExecutor) ensureCheckIn(ctx context.Context, auth *shinwayauth.Au
 		if status, ok := deepaiauth.HTTPStatus(err); ok && status == http.StatusForbidden && strings.Contains(string(body), "check_in_refused") {
 			state.refusedUntil = time.Now().Add(deepaiCheckInRefusedLock)
 		}
-		log.Debugf("deepai: check-in skipped/failed (auth=%s): %v", auth.ID, err)
+		if deepaiauth.IsTransient(err) {
+			log.Debugf("deepai: transient check-in failure (auth=%s): %v", auth.ID, err)
+		} else {
+			log.Warnf("deepai: check-in failed (auth=%s): %v", auth.ID, err)
+		}
 	}
 }
 

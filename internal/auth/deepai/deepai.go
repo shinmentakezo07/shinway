@@ -72,6 +72,14 @@ const (
 	PathSignIn = CodeBasePath + "/desktop_auth/"
 	// PathExchange is the sign-in code exchange path.
 	PathExchange = CodeBasePath + "/desktop_auth/exchange/"
+	// PathWebSearch is the web-search path.
+	PathWebSearch = CodeBasePath + "/web_search"
+	// PathFindService is the service-recommendation path.
+	PathFindService = CodeBasePath + "/find_service"
+	// PathUsageSummary is the subscription/usage path (root, outside CodeBasePath).
+	PathUsageSummary = "/get_usage_summary"
+	// PathSpeechToText is the audio transcription path (root, outside CodeBasePath).
+	PathSpeechToText = "/speech_to_text"
 
 	pkceVerifierBytes = 32
 	catalogTimeout    = 15 * time.Second
