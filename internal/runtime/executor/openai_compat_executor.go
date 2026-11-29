@@ -50,6 +50,10 @@ type OpenAICompatExecutor struct {
 	// headerDefaults provides optional provider-specific default header values.
 	// When non-nil, these are used as fallbacks for headers the client does not send.
 	headerDefaults *config.ZenHeaderDefaults
+	// requestHeaderHook, when non-nil, is invoked after custom headers from
+	// auth attributes are applied, with the final request body. Used by
+	// providers needing body-dependent request headers (e.g. DeepAI proof).
+	requestHeaderHook func(req *http.Request, body []byte, auth *shinwayauth.Auth)
 }
 
 // NewOpenAICompatExecutor creates an executor bound to a provider key (e.g., "openrouter").
@@ -67,6 +71,12 @@ func NewOpenAICompatExecutorWithHook(provider string, cfg *config.Config, hook f
 // When set, these are used as fallbacks for headers the client does not send.
 func (e *OpenAICompatExecutor) SetHeaderDefaults(defaults *config.ZenHeaderDefaults) {
 	e.headerDefaults = defaults
+}
+
+// SetRequestHeaderHook sets an optional hook invoked after custom headers are
+// applied on every outgoing request, with the final request body.
+func (e *OpenAICompatExecutor) SetRequestHeaderHook(hook func(req *http.Request, body []byte, auth *shinwayauth.Auth)) {
+	e.requestHeaderHook = hook
 }
 
 // Identifier implements shinwayauth.ProviderExecutor.
@@ -223,6 +233,9 @@ func (e *OpenAICompatExecutor) Execute(ctx context.Context, auth *shinwayauth.Au
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
+	if e.requestHeaderHook != nil {
+		e.requestHeaderHook(httpReq, translated, auth)
+	}
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID
@@ -315,6 +328,9 @@ func (e *OpenAICompatExecutor) executeImages(ctx context.Context, auth *shinwaya
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
+	if e.requestHeaderHook != nil {
+		e.requestHeaderHook(httpReq, payload, auth)
+	}
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID
@@ -430,6 +446,9 @@ func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *shinwaya
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
+	if e.requestHeaderHook != nil {
+		e.requestHeaderHook(httpReq, translated, auth)
+	}
 	httpReq.Header.Set("Accept", "text/event-stream")
 	httpReq.Header.Set("Cache-Control", "no-cache")
 	var authID, authLabel, authType, authValue string
@@ -586,6 +605,9 @@ func (e *OpenAICompatExecutor) executeImagesStream(ctx context.Context, auth *sh
 		attrs = auth.Attributes
 	}
 	util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
+	if e.requestHeaderHook != nil {
+		e.requestHeaderHook(httpReq, payload, auth)
+	}
 	var authID, authLabel, authType, authValue string
 	if auth != nil {
 		authID = auth.ID

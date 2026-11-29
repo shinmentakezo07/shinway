@@ -61,6 +61,8 @@ const (
 	HeaderCheckIn = "X-DeepAI-Code-Check-In"
 	// HeaderBeacon carries the check-in heartbeat on /theos.
 	HeaderBeacon = "X-DeepAI-Code-Beacon"
+	// HeaderProof carries the lane attestation proof.
+	HeaderProof = "X-DeepAI-Code-Proof"
 
 	// PathModels is the model catalog path.
 	PathModels = CodeBasePath + "/models"
@@ -272,14 +274,17 @@ func (c *Client) FetchModels(ctx context.Context, apiKey, machineID, instance st
 
 // CheckIn calls /theos, echoing nonce when present, and returns the parsed
 // response. Even a 403 response may carry a fresh challenge.
-func (c *Client) CheckIn(ctx context.Context, apiKey, machineID, instance, nonce string) (*TheosResponse, []byte, error) {
+func (c *Client) CheckIn(ctx context.Context, apiKey, machineID, instance, nonce, lane, proof string) (*TheosResponse, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, BaseURL+PathTheos, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	c.applyHeaders(req, apiKey, machineID, instance)
+	c.applyHeadersLane(req, apiKey, machineID, instance, lane)
 	if nonce != "" {
 		req.Header.Set(HeaderCheckIn, nonce)
+	}
+	if proof != "" {
+		req.Header.Set(HeaderProof, proof)
 	}
 	req.Header.Set(HeaderBeacon, fmt.Sprintf("v=%s;up=%d;pi=0", AppVersion, int(time.Since(processStartedAt).Seconds())))
 	resp, err := c.do(req)
@@ -300,12 +305,21 @@ func (c *Client) CheckIn(ctx context.Context, apiKey, machineID, instance, nonce
 }
 
 func (c *Client) applyHeaders(req *http.Request, apiKey, machineID, instance string) {
+	c.applyHeadersLane(req, apiKey, machineID, instance, "")
+}
+
+// applyHeadersLane sets the common DeepAI headers; an empty lane falls back
+// to the compile-time LaneVersion.
+func (c *Client) applyHeadersLane(req *http.Request, apiKey, machineID, instance, lane string) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "node")
 	req.Header.Set("Accept", "*/*")
 	req.Header.Set("Accept-Language", "*")
 	req.Header.Set("Sec-Fetch-Mode", "cors")
-	req.Header.Set(HeaderLane, LaneVersion)
+	if lane == "" {
+		lane = LaneVersion
+	}
+	req.Header.Set(HeaderLane, lane)
 	if strings.TrimSpace(instance) != "" {
 		req.Header.Set(HeaderInstance, instance)
 	}

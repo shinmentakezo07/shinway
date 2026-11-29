@@ -3,8 +3,10 @@ package executor
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	deepaiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/deepai"
@@ -33,6 +35,7 @@ type deepaiCheckInState struct {
 	nonce        string
 	seconds      int
 	ackedAt      time.Time
+	ackedNonce   string
 	attemptAt    time.Time
 	refusedUntil time.Time
 }
@@ -41,6 +44,49 @@ var deepaiCheckIns = struct {
 	sync.Mutex
 	m map[string]*deepaiCheckInState
 }{m: make(map[string]*deepaiCheckInState)}
+
+// deepaiLaneOverride holds the process-global lane learned from /theos
+// (lane_version) or 426-triggered probing; empty means the compile-time default.
+var deepaiLaneOverride atomic.Value // string
+
+func deepaiLane() string {
+	if v, ok := deepaiLaneOverride.Load().(string); ok && v != "" {
+		return v
+	}
+	return deepaiauth.LaneVersion
+}
+
+func deepaiSetLane(lane string) {
+	if lane = strings.TrimSpace(lane); lane != "" {
+		deepaiLaneOverride.Store(lane)
+	}
+}
+
+var (
+	deepaiProofOnce sync.Once
+	deepaiProofCfg  deepaiauth.ProofConfig
+)
+
+// deepaiProofConfig reads DEEPAI_PROOF once per process.
+func deepaiProofConfig() deepaiauth.ProofConfig {
+	deepaiProofOnce.Do(func() { deepaiProofCfg = deepaiauth.ProofConfigFromEnv().Normalize() })
+	return deepaiProofCfg
+}
+
+// deepaiAckedNonce returns the last check-in nonce actually echoed upstream
+// for this auth ("" when none was acked).
+func deepaiAckedNonce(auth *shinwayauth.Auth) string {
+	key := ""
+	if auth != nil {
+		key = auth.ID
+	}
+	deepaiCheckIns.Lock()
+	defer deepaiCheckIns.Unlock()
+	if st := deepaiCheckIns.m[key]; st != nil {
+		return st.ackedNonce
+	}
+	return ""
+}
 
 // DeepAIExecutor is a stateless executor for DeepAI Code. Requests are
 // translated by the OpenAI-compat executor; this type injects the account key,
@@ -53,8 +99,18 @@ type DeepAIExecutor struct {
 
 // NewDeepAIExecutor creates a new DeepAI executor.
 func NewDeepAIExecutor(cfg *config.Config) *DeepAIExecutor {
+	compat := NewOpenAICompatExecutor(DeepAIProvider, cfg)
+	if proofCfg := deepaiProofConfig(); proofCfg.Enabled() {
+		// The call proof depends on the final request body, so it cannot be a
+		// static attribute header; hook the request build instead.
+		compat.SetRequestHeaderHook(func(req *http.Request, body []byte, auth *shinwayauth.Auth) {
+			if v := deepaiauth.ProofCallValue(proofCfg, deepaiAckedNonce(auth), body); v != "" {
+				req.Header.Set(deepaiauth.HeaderProof, v)
+			}
+		})
+	}
 	return &DeepAIExecutor{
-		compat:   NewOpenAICompatExecutor(DeepAIProvider, cfg),
+		compat:   compat,
 		cfg:      cfg,
 		instance: deepaiauth.NewInstanceID(),
 	}
@@ -116,7 +172,7 @@ func (e *DeepAIExecutor) prepareAuth(auth *shinwayauth.Auth) *shinwayauth.Auth {
 		cloned.Attributes["api_key"] = key
 		cloned.Attributes["header:"+deepaiauth.HeaderKey] = key
 	}
-	cloned.Attributes["header:"+deepaiauth.HeaderLane] = deepaiauth.LaneVersion
+	cloned.Attributes["header:"+deepaiauth.HeaderLane] = deepaiLane()
 	if e.instance != "" {
 		cloned.Attributes["header:"+deepaiauth.HeaderInstance] = e.instance
 	}
@@ -194,16 +250,27 @@ func (e *DeepAIExecutor) ensureCheckIn(ctx context.Context, auth *shinwayauth.Au
 	client := deepaiauth.NewClient(e.cfg, proxyURL)
 	checkCtx, cancel := context.WithTimeout(ctx, deepaiCheckInBudget)
 	defer cancel()
-	response, body, err := client.CheckIn(checkCtx, deepaiCreds(auth), deepaiMachineRaw(auth), e.instance, sentNonce)
+	proofCfg := deepaiProofConfig()
+	proof := ""
+	if proofCfg.Enabled() {
+		proof = deepaiauth.ProofCheckInValue(proofCfg, deepaiCreds(auth), deepaiMachineFingerprint(auth), e.instance, sentNonce)
+	}
+	response, body, err := client.CheckIn(checkCtx, deepaiCreds(auth), deepaiMachineRaw(auth), e.instance, sentNonce, deepaiLane(), proof)
 
 	deepaiCheckIns.Lock()
 	defer deepaiCheckIns.Unlock()
 	if sentNonce != "" {
 		state.ackedAt = time.Now()
+		state.ackedNonce = sentNonce
 	}
-	if response != nil && response.CheckIn.Valid() {
-		state.nonce = response.CheckIn.Nonce
-		state.seconds = response.CheckIn.Seconds
+	if response != nil {
+		if response.CheckIn.Valid() {
+			state.nonce = response.CheckIn.Nonce
+			state.seconds = response.CheckIn.Seconds
+		}
+		if response.LaneVersion > 0 {
+			deepaiSetLane(strconv.Itoa(response.LaneVersion))
+		}
 	}
 	if err != nil {
 		if status, ok := deepaiauth.HTTPStatus(err); ok && status == http.StatusForbidden && strings.Contains(string(body), "check_in_refused") {
@@ -216,13 +283,48 @@ func (e *DeepAIExecutor) ensureCheckIn(ctx context.Context, auth *shinwayauth.Au
 // Execute performs a non-streaming chat completion request to DeepAI.
 func (e *DeepAIExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
 	e.ensureCheckIn(ctx, auth)
-	return e.compat.Execute(ctx, e.prepareAuth(auth), req, opts)
+	resp, err := e.compat.Execute(ctx, e.prepareAuth(auth), req, opts)
+	if e.retryOnLaneUnsupported(ctx, auth, err) {
+		return e.compat.Execute(ctx, e.prepareAuth(auth), req, opts)
+	}
+	return resp, err
 }
 
 // ExecuteStream performs a streaming chat completion request to DeepAI.
 func (e *DeepAIExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (*shinwayexecutor.StreamResult, error) {
 	e.ensureCheckIn(ctx, auth)
-	return e.compat.ExecuteStream(ctx, e.prepareAuth(auth), req, opts)
+	result, err := e.compat.ExecuteStream(ctx, e.prepareAuth(auth), req, opts)
+	if e.retryOnLaneUnsupported(ctx, auth, err) {
+		return e.compat.ExecuteStream(ctx, e.prepareAuth(auth), req, opts)
+	}
+	return result, err
+}
+
+// retryOnLaneUnsupported probes for a working lane when upstream rejects the
+// current one (HTTP 426) and reports whether the caller should retry once.
+func (e *DeepAIExecutor) retryOnLaneUnsupported(ctx context.Context, auth *shinwayauth.Auth, err error) bool {
+	if auth == nil || err == nil {
+		return false
+	}
+	statusErr, ok := err.(interface{ StatusCode() int })
+	if !ok || statusErr.StatusCode() != http.StatusUpgradeRequired {
+		return false
+	}
+	key := deepaiCreds(auth)
+	if key == "" {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, deepaiCheckInBudget)
+	defer cancel()
+	client := deepaiauth.NewClient(e.cfg, strings.TrimSpace(auth.ProxyURL))
+	lane, derr := client.DetectLane(probeCtx, key, deepaiMachineRaw(auth), e.instance)
+	if derr != nil {
+		log.Debugf("deepai: lane probe failed (auth=%s): %v", auth.ID, derr)
+		return false
+	}
+	deepaiSetLane(lane)
+	log.Infof("deepai: lane updated to %s after 426 (auth=%s)", lane, auth.ID)
+	return true
 }
 
 // PrepareRequest injects DeepAI credentials into the outgoing HTTP request.
