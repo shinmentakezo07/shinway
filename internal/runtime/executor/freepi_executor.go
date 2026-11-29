@@ -1,24 +1,24 @@
 package executor
 
- import (
- 	"context"
- 	"fmt"
- 	"io"
- 	"net/http"
- 	"regexp"
- 	"strings"
- 	"time"
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
 
- 	"github.com/google/uuid"
- 	freepiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
- 	"github.com/shinmentakezo07/shinway/v7/internal/config"
- 	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
- 	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
- 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
- 	log "github.com/sirupsen/logrus"
- 	"github.com/tidwall/gjson"
- 	"github.com/tidwall/sjson"
- )
+	"github.com/google/uuid"
+	freepiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
+	"github.com/shinmentakezo07/shinway/v7/internal/config"
+	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
+	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
+	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+	log "github.com/sirupsen/logrus"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
 
 const (
 	// FreePiProvider is the provider identifier for the Free Pi OAuth provider.
@@ -110,10 +110,14 @@ func freePiAuthID(auth *shinwayauth.Auth) string {
 	return auth.ID
 }
 
-// withFreshIdentity returns a copy of req whose payload carries a brand-new
-// fpgw-t marker in the system prompt. Any previous marker is replaced, never
-// stacked.
+// withFreshIdentity returns a copy of req prepared for one upstream attempt:
+// the model id is normalized (stats_id forms like
+// "deepseek/deepseek-v4.1-flash-1017" are silently rerouted by upstream to the
+// account default, so they are mapped to the catalog id upstream serves), and
+// the payload carries a brand-new fpgw-t marker in the system prompt. Any
+// previous marker is replaced, never stacked.
 func withFreshIdentity(req shinwayexecutor.Request, sourceFormat string) shinwayexecutor.Request {
+	req.Model = freepiauth.NormalizeModelID(req.Model)
 	note := "<!-- fpgw-t-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12] + " -->"
 	req.Payload = injectFreePiMarker(req.Payload, sourceFormat, note)
 	return req
@@ -296,121 +300,121 @@ func injectFreePiMarkerOpenAI(payload []byte, note string) []byte {
 	return out
 }
 
- func isFreePiOwnerRefusal(err error) bool {
- 	return err != nil && freePiOwnerRefusal.MatchString(err.Error())
- }
+func isFreePiOwnerRefusal(err error) bool {
+	return err != nil && freePiOwnerRefusal.MatchString(err.Error())
+}
 
- // isFreePiConcurrentSession reports whether upstream rejected the request
- // because the account already holds its maximum number of open sessions
- // (429 code "concurrent_session"; the error the CLI surfaces as
- // "/close-other-session").
- func isFreePiConcurrentSession(err error) bool {
- 	return err != nil && strings.Contains(err.Error(), "concurrent_session")
- }
+// isFreePiConcurrentSession reports whether upstream rejected the request
+// because the account already holds its maximum number of open sessions
+// (429 code "concurrent_session"; the error the CLI surfaces as
+// "/close-other-session").
+func isFreePiConcurrentSession(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "concurrent_session")
+}
 
- // isFreePiConcurrent reports the per-session-id "concurrent" error (one
- // in-flight request per x-session-id). Every attempt already mints a fresh
- // session id, so an immediate retry resolves it. The quoted form does not
- // match "concurrent_session".
- func isFreePiConcurrent(err error) bool {
- 	return err != nil && strings.Contains(err.Error(), `"concurrent"`)
- }
+// isFreePiConcurrent reports the per-session-id "concurrent" error (one
+// in-flight request per x-session-id). Every attempt already mints a fresh
+// session id, so an immediate retry resolves it. The quoted form does not
+// match "concurrent_session".
+func isFreePiConcurrent(err error) bool {
+	return err != nil && strings.Contains(err.Error(), `"concurrent"`)
+}
 
- // isFreePiOwnerRefusalBody reports whether a successful (HTTP 200) upstream
- // response carries the owner refusal as assistant content. Long-context
- // ("handoff") conversations are bound to the account that first served
- // them; a replay from another account returns 200 with the refusal text
- // instead of an error status, so the error-based detector never sees it.
- func isFreePiOwnerRefusalBody(payload []byte) bool {
- 	return len(payload) > 0 && freePiOwnerRefusal.Match(payload)
- }
+// isFreePiOwnerRefusalBody reports whether a successful (HTTP 200) upstream
+// response carries the owner refusal as assistant content. Long-context
+// ("handoff") conversations are bound to the account that first served
+// them; a replay from another account returns 200 with the refusal text
+// instead of an error status, so the error-based detector never sees it.
+func isFreePiOwnerRefusalBody(payload []byte) bool {
+	return len(payload) > 0 && freePiOwnerRefusal.Match(payload)
+}
 
- // freePiRefusalPeekBudget caps how many payload bytes the stream peek
- // accumulates before deciding the response is a real answer.
- const freePiRefusalPeekBudget = 2048
+// freePiRefusalPeekBudget caps how many payload bytes the stream peek
+// accumulates before deciding the response is a real answer.
+const freePiRefusalPeekBudget = 2048
 
- // freePiRefusalPeek consumes chunks from src until the owner-refusal text
- // is detectable, the peek budget is spent, the stream ends, or a chunk
- // error arrives. It returns the buffered chunks, whether the refusal was
- // matched, and whether src is still open (the caller must then forward the
- // rest). When refused, src is NOT exhausted; the caller must drain it.
- func freePiRefusalPeek(src <-chan shinwayexecutor.StreamChunk) (buffered []shinwayexecutor.StreamChunk, refused, open bool) {
- 	var acc []byte
- 	for len(acc) < freePiRefusalPeekBudget {
- 		chunk, ok := <-src
- 		if !ok {
- 			return buffered, false, false
- 		}
- 		buffered = append(buffered, chunk)
- 		if chunk.Err != nil {
- 			return buffered, false, false
- 		}
- 		acc = append(acc, chunk.Payload...)
- 		if freePiOwnerRefusal.Match(acc) {
- 			return buffered, true, false
- 		}
- 	}
- 	return buffered, false, true
- }
+// freePiRefusalPeek consumes chunks from src until the owner-refusal text
+// is detectable, the peek budget is spent, the stream ends, or a chunk
+// error arrives. It returns the buffered chunks, whether the refusal was
+// matched, and whether src is still open (the caller must then forward the
+// rest). When refused, src is NOT exhausted; the caller must drain it.
+func freePiRefusalPeek(src <-chan shinwayexecutor.StreamChunk) (buffered []shinwayexecutor.StreamChunk, refused, open bool) {
+	var acc []byte
+	for len(acc) < freePiRefusalPeekBudget {
+		chunk, ok := <-src
+		if !ok {
+			return buffered, false, false
+		}
+		buffered = append(buffered, chunk)
+		if chunk.Err != nil {
+			return buffered, false, false
+		}
+		acc = append(acc, chunk.Payload...)
+		if freePiOwnerRefusal.Match(acc) {
+			return buffered, true, false
+		}
+	}
+	return buffered, false, true
+}
 
- // replayFreePiChunks rebuilds a StreamResult that yields buffered first,
- // then forwards everything from rest (nil rest closes after buffered).
- func replayFreePiChunks(headers http.Header, buffered []shinwayexecutor.StreamChunk, rest <-chan shinwayexecutor.StreamChunk) *shinwayexecutor.StreamResult {
- 	out := make(chan shinwayexecutor.StreamChunk, len(buffered)+8)
- 	for _, chunk := range buffered {
- 		out <- chunk
- 	}
- 	go func() {
- 		defer close(out)
- 		if rest == nil {
- 			return
- 		}
- 		for chunk := range rest {
- 			out <- chunk
- 		}
- 	}()
- 	return &shinwayexecutor.StreamResult{Headers: headers, Chunks: out}
- }
+// replayFreePiChunks rebuilds a StreamResult that yields buffered first,
+// then forwards everything from rest (nil rest closes after buffered).
+func replayFreePiChunks(headers http.Header, buffered []shinwayexecutor.StreamChunk, rest <-chan shinwayexecutor.StreamChunk) *shinwayexecutor.StreamResult {
+	out := make(chan shinwayexecutor.StreamChunk, len(buffered)+8)
+	for _, chunk := range buffered {
+		out <- chunk
+	}
+	go func() {
+		defer close(out)
+		if rest == nil {
+			return
+		}
+		for chunk := range rest {
+			out <- chunk
+		}
+	}()
+	return &shinwayexecutor.StreamResult{Headers: headers, Chunks: out}
+}
 
- // resetFreePiSessions calls POST /session/reset — the endpoint behind the
- // CLI's /close-other-session — which closes every other open session of the
- // token. Returns the response's "released" flag; failures are logged and
- // swallowed because the caller retries either way.
- func (e *FreePiExecutor) resetFreePiSessions(ctx context.Context, auth *shinwayauth.Auth) bool {
- 	token := freePiCreds(auth)
- 	if token == "" {
- 		return false
- 	}
- 	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, freepiauth.FreePiBaseURL+"/session/reset", nil)
- 	if errReq != nil {
- 		log.Warnf("freepi: build session/reset request (auth=%s): %v", freePiAuthID(auth), errReq)
- 		return false
- 	}
- 	req.Header.Set("Authorization", "Bearer "+token)
- 	client := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 10*time.Second)
- 	resp, errDo := client.Do(req)
- 	if errDo != nil {
- 		log.Warnf("freepi: session/reset request failed (auth=%s): %v", freePiAuthID(auth), errDo)
- 		return false
- 	}
- 	defer func() {
- 		if errClose := resp.Body.Close(); errClose != nil {
- 			log.Debugf("freepi: session/reset close body: %v", errClose)
- 		}
- 	}()
- 	if resp.StatusCode != http.StatusOK {
- 		log.Warnf("freepi: session/reset non-ok (auth=%s): status %d", freePiAuthID(auth), resp.StatusCode)
- 		return false
- 	}
- 	body, errRead := io.ReadAll(resp.Body)
- 	if errRead != nil {
- 		log.Warnf("freepi: session/reset read body (auth=%s): %v", freePiAuthID(auth), errRead)
- 		return false
- 	}
- 	released := gjson.GetBytes(body, "released").Bool()
- 	log.Infof("freepi: session/reset done (auth=%s, released=%v)", freePiAuthID(auth), released)
- 	return released
- }
+// resetFreePiSessions calls POST /session/reset — the endpoint behind the
+// CLI's /close-other-session — which closes every other open session of the
+// token. Returns the response's "released" flag; failures are logged and
+// swallowed because the caller retries either way.
+func (e *FreePiExecutor) resetFreePiSessions(ctx context.Context, auth *shinwayauth.Auth) bool {
+	token := freePiCreds(auth)
+	if token == "" {
+		return false
+	}
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, freepiauth.FreePiBaseURL+"/session/reset", nil)
+	if errReq != nil {
+		log.Warnf("freepi: build session/reset request (auth=%s): %v", freePiAuthID(auth), errReq)
+		return false
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	client := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 10*time.Second)
+	resp, errDo := client.Do(req)
+	if errDo != nil {
+		log.Warnf("freepi: session/reset request failed (auth=%s): %v", freePiAuthID(auth), errDo)
+		return false
+	}
+	defer func() {
+		if errClose := resp.Body.Close(); errClose != nil {
+			log.Debugf("freepi: session/reset close body: %v", errClose)
+		}
+	}()
+	if resp.StatusCode != http.StatusOK {
+		log.Warnf("freepi: session/reset non-ok (auth=%s): status %d", freePiAuthID(auth), resp.StatusCode)
+		return false
+	}
+	body, errRead := io.ReadAll(resp.Body)
+	if errRead != nil {
+		log.Warnf("freepi: session/reset read body (auth=%s): %v", freePiAuthID(auth), errRead)
+		return false
+	}
+	released := gjson.GetBytes(body, "released").Bool()
+	log.Infof("freepi: session/reset done (auth=%s, released=%v)", freePiAuthID(auth), released)
+	return released
+}
 
 // Execute performs a non-streaming chat completion request to Free Pi.
 func (e *FreePiExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
@@ -421,33 +425,33 @@ func (e *FreePiExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, re
 	)
 	for attempt := 1; attempt <= 2; attempt++ {
 		resp, err = e.compat.Execute(ctx, e.prepareAuth(auth), withFreshIdentity(req, opts.SourceFormat.String()), opts)
- 		if err == nil {
- 			if isFreePiOwnerRefusalBody(resp.Payload) {
- 				if attempt == 1 {
- 					log.Warnf("freepi: owner refusal in 200 response (auth=%s), reminting and retrying", freePiAuthID(auth))
- 					continue
- 				}
- 				log.Warnf("freepi: owner refusal in 200 response persisted after remint (auth=%s), returning", freePiAuthID(auth))
- 			}
- 			return resp, nil
- 		}
+		if err == nil {
+			if isFreePiOwnerRefusalBody(resp.Payload) {
+				if attempt == 1 {
+					log.Warnf("freepi: owner refusal in 200 response (auth=%s), reminting and retrying", freePiAuthID(auth))
+					continue
+				}
+				log.Warnf("freepi: owner refusal in 200 response persisted after remint (auth=%s), returning", freePiAuthID(auth))
+			}
+			return resp, nil
+		}
 		if attempt == 1 && freepiauth.NoteRequiredVersionFromBody(err.Error()) {
 			log.Warnf("freepi: upstream required a new client version (auth=%s, attempt=%d), retrying: %s", freePiAuthID(auth), attempt, err.Error())
 			continue
 		}
- 		if attempt == 1 && isFreePiOwnerRefusal(err) {
- 			log.Warnf("freepi: owner refusal despite fresh identity (auth=%s), reminting and retrying", freePiAuthID(auth))
- 			continue
- 		}
- 		if attempt == 1 && isFreePiConcurrentSession(err) {
- 			log.Warnf("freepi: concurrent_session limit hit (auth=%s), resetting sessions and retrying", freePiAuthID(auth))
- 			e.resetFreePiSessions(ctx, auth)
- 			continue
- 		}
- 		if attempt == 1 && isFreePiConcurrent(err) {
- 			log.Warnf("freepi: session busy (concurrent, auth=%s), retrying with a fresh session id", freePiAuthID(auth))
- 			continue
- 		}
+		if attempt == 1 && isFreePiOwnerRefusal(err) {
+			log.Warnf("freepi: owner refusal despite fresh identity (auth=%s), reminting and retrying", freePiAuthID(auth))
+			continue
+		}
+		if attempt == 1 && isFreePiConcurrentSession(err) {
+			log.Warnf("freepi: concurrent_session limit hit (auth=%s), resetting sessions and retrying", freePiAuthID(auth))
+			e.resetFreePiSessions(ctx, auth)
+			continue
+		}
+		if attempt == 1 && isFreePiConcurrent(err) {
+			log.Warnf("freepi: session busy (concurrent, auth=%s), retrying with a fresh session id", freePiAuthID(auth))
+			continue
+		}
 		return resp, err
 	}
 	return resp, err
@@ -462,43 +466,43 @@ func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 	)
 	for attempt := 1; attempt <= 2; attempt++ {
 		result, err = e.compat.ExecuteStream(ctx, e.prepareAuth(auth), withFreshIdentity(req, opts.SourceFormat.String()), opts)
- 		if err == nil {
- 			buffered, refused, open := freePiRefusalPeek(result.Chunks)
- 			if refused {
- 				go func(ch <-chan shinwayexecutor.StreamChunk) {
- 					for range ch {
- 					}
- 				}(result.Chunks)
- 				if attempt == 1 {
- 					log.Warnf("freepi: owner refusal in 200 stream (auth=%s), reminting and retrying", freePiAuthID(auth))
- 					continue
- 				}
- 				log.Warnf("freepi: owner refusal in 200 stream persisted after remint (auth=%s), forwarding", freePiAuthID(auth))
- 				return replayFreePiChunks(result.Headers, buffered, nil), nil
- 			}
- 			var rest <-chan shinwayexecutor.StreamChunk
- 			if open {
- 				rest = result.Chunks
- 			}
- 			return replayFreePiChunks(result.Headers, buffered, rest), nil
- 		}
+		if err == nil {
+			buffered, refused, open := freePiRefusalPeek(result.Chunks)
+			if refused {
+				go func(ch <-chan shinwayexecutor.StreamChunk) {
+					for range ch {
+					}
+				}(result.Chunks)
+				if attempt == 1 {
+					log.Warnf("freepi: owner refusal in 200 stream (auth=%s), reminting and retrying", freePiAuthID(auth))
+					continue
+				}
+				log.Warnf("freepi: owner refusal in 200 stream persisted after remint (auth=%s), forwarding", freePiAuthID(auth))
+				return replayFreePiChunks(result.Headers, buffered, nil), nil
+			}
+			var rest <-chan shinwayexecutor.StreamChunk
+			if open {
+				rest = result.Chunks
+			}
+			return replayFreePiChunks(result.Headers, buffered, rest), nil
+		}
 		if attempt == 1 && freepiauth.NoteRequiredVersionFromBody(err.Error()) {
 			log.Warnf("freepi: upstream required a new client version (auth=%s, attempt=%d), retrying: %s", freePiAuthID(auth), attempt, err.Error())
 			continue
 		}
- 		if attempt == 1 && isFreePiOwnerRefusal(err) {
- 			log.Warnf("freepi: owner refusal despite fresh identity (auth=%s), reminting and retrying", freePiAuthID(auth))
- 			continue
- 		}
- 		if attempt == 1 && isFreePiConcurrentSession(err) {
- 			log.Warnf("freepi: concurrent_session limit hit (auth=%s), resetting sessions and retrying", freePiAuthID(auth))
- 			e.resetFreePiSessions(ctx, auth)
- 			continue
- 		}
- 		if attempt == 1 && isFreePiConcurrent(err) {
- 			log.Warnf("freepi: session busy (concurrent, auth=%s), retrying with a fresh session id", freePiAuthID(auth))
- 			continue
- 		}
+		if attempt == 1 && isFreePiOwnerRefusal(err) {
+			log.Warnf("freepi: owner refusal despite fresh identity (auth=%s), reminting and retrying", freePiAuthID(auth))
+			continue
+		}
+		if attempt == 1 && isFreePiConcurrentSession(err) {
+			log.Warnf("freepi: concurrent_session limit hit (auth=%s), resetting sessions and retrying", freePiAuthID(auth))
+			e.resetFreePiSessions(ctx, auth)
+			continue
+		}
+		if attempt == 1 && isFreePiConcurrent(err) {
+			log.Warnf("freepi: session busy (concurrent, auth=%s), retrying with a fresh session id", freePiAuthID(auth))
+			continue
+		}
 		return result, err
 	}
 	return result, err

@@ -40,6 +40,7 @@ var (
 	versionChecked  time.Time
 	versionMin      string
 	versionLatest   string
+	statsIDToID     map[string]string
 	minimumInBodyRE = regexp.MustCompile(`minimum\s*\((\d+\.\d+\.\d+)\)`)
 	minimumJSONRE   = regexp.MustCompile(`"min"\s*:\s*"(\d+\.\d+\.\d+)"`)
 )
@@ -119,6 +120,10 @@ func ObserveVersionPayload(data []byte) string {
 	var detail struct {
 		Min    string `json:"min"`
 		Latest string `json:"latest"`
+		Models []struct {
+			ID      string `json:"id"`
+			StatsID string `json:"stats_id"`
+		} `json:"models"`
 	}
 	if err := json.Unmarshal(data, &detail); err != nil {
 		return ClientVersion()
@@ -131,6 +136,14 @@ func ObserveVersionPayload(data []byte) string {
 	}
 	if _, ok := parseVersion(detail.Latest); ok {
 		versionLatest = detail.Latest
+	}
+	statsIDToID = make(map[string]string, len(detail.Models))
+	for _, m := range detail.Models {
+		if id := strings.TrimSpace(m.ID); id != "" {
+			if sid := strings.TrimSpace(m.StatsID); sid != "" {
+				statsIDToID[sid] = id
+			}
+		}
 	}
 	current := versionValue
 	if current == "" {
@@ -147,6 +160,24 @@ func ObserveVersionPayload(data []byte) string {
 		versionValue = next
 	}
 	return versionValue
+}
+
+// NormalizeModelID maps a catalog stats_id ("deepseek/deepseek-v4.1-flash-1017")
+// to the catalog id upstream actually serves ("deepseek-v4.1-flash-1017"). A
+// stats_id sent as the request model is silently rerouted by upstream to the
+// account default; unknown names pass through unchanged.
+func NormalizeModelID(model string) string {
+	m := strings.TrimSpace(model)
+	if m == "" || !strings.Contains(m, "/") {
+		return model
+	}
+	versionMu.Lock()
+	id, ok := statsIDToID[m]
+	versionMu.Unlock()
+	if !ok || id == m {
+		return model
+	}
+	return id
 }
 
 // NoteRequiredVersionFromBody adopts a minimum named by a 426 upgrade_required.

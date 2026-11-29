@@ -52,6 +52,24 @@ func TestObserveVersionPayloadOnlyMovesUp(t *testing.T) {
 	}
 }
 
+func TestNormalizeModelIDMapsStatsID(t *testing.T) {
+	ObserveVersionPayload([]byte(`{"min":"0.6.28","latest":"0.6.28","models":[` +
+		`{"id":"glm-5.3-flash","stats_id":"z-ai/glm-5.3-flash"},` +
+		`{"id":"deepseek-v4.1-flash-1017","stats_id":"deepseek/deepseek-v4.1-flash-1017"}]}`))
+	if got := NormalizeModelID("deepseek/deepseek-v4.1-flash-1017"); got != "deepseek-v4.1-flash-1017" {
+		t.Fatalf("stats_id normalized to %q, want deepseek-v4.1-flash-1017", got)
+	}
+	if got := NormalizeModelID("z-ai/glm-5.3-flash"); got != "glm-5.3-flash" {
+		t.Fatalf("stats_id normalized to %q, want glm-5.3-flash", got)
+	}
+	if got := NormalizeModelID("glm-5.3-flash"); got != "glm-5.3-flash" {
+		t.Fatalf("catalog id must pass through, got %q", got)
+	}
+	if got := NormalizeModelID("unknown/vendor-model"); got != "unknown/vendor-model" {
+		t.Fatalf("unknown stats_id must pass through, got %q", got)
+	}
+}
+
 func TestNoteRequiredVersionFromBody(t *testing.T) {
 	versionMu.Lock()
 	versionValue = "0.6.19"

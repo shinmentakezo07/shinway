@@ -1,12 +1,13 @@
 package executor
 
- import (
- 	"encoding/json"
- 	"strings"
- 	"testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
 
- 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
- )
+	freepiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
+	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+)
 
 func validJSON(t *testing.T, payload []byte) {
 	t.Helper()
@@ -27,6 +28,17 @@ func systemContent(t *testing.T, payload []byte, path string) string {
 	return v["system"].(string)
 }
 
+func TestWithFreshIdentityNormalizesStatsIDModel(t *testing.T) {
+	freepiauth.ObserveVersionPayload([]byte(`{"min":"0.6.28","latest":"0.6.28","models":[{"id":"deepseek-v4.1-flash-1017","stats_id":"deepseek/deepseek-v4.1-flash-1017"}]}`))
+	req := withFreshIdentity(shinwayexecutor.Request{Model: "deepseek/deepseek-v4.1-flash-1017"}, "openai")
+	if req.Model != "deepseek-v4.1-flash-1017" {
+		t.Fatalf("model = %q, want deepseek-v4.1-flash-1017 (stats_id must not reach upstream)", req.Model)
+	}
+	req = withFreshIdentity(shinwayexecutor.Request{Model: "glm-5.3-flash"}, "openai")
+	if req.Model != "glm-5.3-flash" {
+		t.Fatalf("plain catalog id must pass through, got %q", req.Model)
+	}
+}
 func TestFreePiMarkerOpenAIReplaces(t *testing.T) {
 	payload := []byte(`{"model":"m","messages":[{"role":"system","content":"rules:\n1. line \"q\" \\ end"},{"role":"user","content":"hi"}]}`)
 	first := injectFreePiMarker(payload, "openai", "<!-- fpgw-t-aaaaaaaaaaaa -->")
@@ -144,7 +156,7 @@ func TestFreePiRefusalPeekDetectsRefusalAcrossChunks(t *testing.T) {
 
 func TestFreePiRefusalPeekPassesNormalStream(t *testing.T) {
 	src := make(chan shinwayexecutor.StreamChunk, 1)
- 	src <- shinwayexecutor.StreamChunk{Payload: []byte(`data: {"choices":[{"delta":{"content":"Hello"}}]}`)}
+	src <- shinwayexecutor.StreamChunk{Payload: []byte(`data: {"choices":[{"delta":{"content":"Hello"}}]}`)}
 	close(src)
 
 	buffered, refused, open := freePiRefusalPeek(src)
