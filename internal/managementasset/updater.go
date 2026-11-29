@@ -246,16 +246,14 @@ func localWebAssetPath() string {
 }
 
 // ensureLocalWebAsset attempts to build the local management panel when the
-// built asset is missing. Returns the asset path when it ends up available,
-// or "" otherwise. Build failures are non-fatal and leave the fallback
-// management asset pipeline to handle serving.
+// built asset is missing or stale relative to its source files. Returns the
+// asset path when it ends up available, or "" otherwise. Build failures are
+// non-fatal and leave the fallback management asset pipeline to handle
+// serving.
 func ensureLocalWebAsset() string {
 	assetPath := localWebAssetPath()
 	if assetPath == "" {
 		return ""
-	}
-	if _, err := os.Stat(assetPath); err == nil {
-		return assetPath
 	}
 
 	dir := localWebDir()
@@ -263,7 +261,16 @@ func ensureLocalWebAsset() string {
 		return ""
 	}
 
+	assetInfo, assetErr := os.Stat(assetPath)
+	if assetErr == nil && !localWebSourceNewerThan(dir, assetInfo.ModTime()) {
+		return assetPath
+	}
+
 	if _, err := exec.LookPath("bun"); err != nil {
+		if assetErr == nil {
+			// Stale but can't rebuild without bun; serve what's there.
+			return assetPath
+		}
 		log.Debug("management asset local web build skipped: bun not found in PATH")
 		return ""
 	}
@@ -271,10 +278,16 @@ func ensureLocalWebAsset() string {
 	log.Info("building management panel from local web source")
 	if output, err := runBun(dir, "install", "--frozen-lockfile"); err != nil {
 		log.WithError(err).Warnf("management asset local web install failed: %s", strings.TrimSpace(string(output)))
+		if assetErr == nil {
+			return assetPath
+		}
 		return ""
 	}
 	if output, err := runBun(dir, "run", "build"); err != nil {
 		log.WithError(err).Warnf("management asset local web build failed: %s", strings.TrimSpace(string(output)))
+		if assetErr == nil {
+			return assetPath
+		}
 		return ""
 	}
 
@@ -284,6 +297,32 @@ func ensureLocalWebAsset() string {
 	}
 	log.Info("management panel built from local web source")
 	return assetPath
+}
+
+// localWebSourceNewerThan reports whether any file under the local web
+// source checkout that affects the build output (src/, package.json,
+// bun.lock) has a modification time after assetModTime. It walks src/
+// recursively and stops as soon as a newer file is found.
+func localWebSourceNewerThan(dir string, assetModTime time.Time) bool {
+	for _, name := range []string{"package.json", "bun.lock"} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.ModTime().After(assetModTime) {
+			return true
+		}
+	}
+
+	srcDir := filepath.Join(dir, "src")
+	newer := false
+	_ = filepath.Walk(srcDir, func(_ string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil
+		}
+		if !info.IsDir() && info.ModTime().After(assetModTime) {
+			newer = true
+			return errors.New("stop")
+		}
+		return nil
+	})
+	return newer
 }
 
 func runBun(dir string, args ...string) ([]byte, error) {
