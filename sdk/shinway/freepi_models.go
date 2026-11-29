@@ -29,12 +29,11 @@ type freepiCatalogResponse struct {
 	Models []freepiCatalogModel `json:"models"`
 }
 
-type freepiCatalogModel struct {
-	ID          string  `json:"id"`
-	StatsID     *string `json:"stats_id"`
-	DisplayName string  `json:"display_name"`
-	Free        bool    `json:"free"`
-}
+ type freepiCatalogModel struct {
+ 	ID          string `json:"id"`
+ 	DisplayName string `json:"display_name"`
+ 	Free        bool   `json:"free"`
+ }
 
 // freepiCatalogCache memoizes the catalog process-wide: the endpoint is
 // unauthenticated and identical for every auth, so one fetch serves all keys.
@@ -164,39 +163,36 @@ func (s *Service) freePiModelFetchProxyURL(auth *coreauth.Auth) string {
 	return ""
 }
 
-// buildFreePiModels maps the raw catalog to registry model entries. The model
-// ID sent upstream is stats_id when present, else id — matching what the Free Pi
-// gateway itself exposes at /v1/models.
-func buildFreePiModels(raw []freepiCatalogModel) []*registry.ModelInfo {
-	models := make([]*registry.ModelInfo, 0, len(raw))
-	seen := make(map[string]struct{}, len(raw))
-	for _, m := range raw {
-		id := m.ID
-		if m.StatsID != nil && strings.TrimSpace(*m.StatsID) != "" {
-			id = strings.TrimSpace(*m.StatsID)
-		}
-		id = strings.TrimSpace(id)
-		if id == "" {
-			continue
-		}
-		if _, exists := seen[id]; exists {
-			continue
-		}
-		seen[id] = struct{}{}
-		displayName := strings.TrimSpace(m.DisplayName)
-		if displayName == "" {
-			displayName = id
-		}
-		models = append(models, &registry.ModelInfo{
-			ID:          id,
-			Object:      "model",
-			OwnedBy:     "free-pi",
-			Type:        "freepi",
-			DisplayName: displayName,
-			Thinking: &registry.ThinkingSupport{
-				Levels: []string{"low", "medium", "high", "max"},
-			},
-		})
-	}
-	return models
-}
+ // buildFreePiModels maps the raw catalog to registry model entries. The model
+ // ID sent upstream is the catalog "id" — live probes against
+ // api.freepi.ai/v1/chat/completions show only that form selects the model;
+ // stats_id-shaped ids silently fall back to the account default.
+ func buildFreePiModels(raw []freepiCatalogModel) []*registry.ModelInfo {
+ 	models := make([]*registry.ModelInfo, 0, len(raw))
+ 	seen := make(map[string]struct{}, len(raw))
+ 	for _, m := range raw {
+ 		id := strings.TrimSpace(m.ID)
+ 		if id == "" {
+ 			continue
+ 		}
+ 		if _, exists := seen[id]; exists {
+ 			continue
+ 		}
+ 		seen[id] = struct{}{}
+ 		displayName := strings.TrimSpace(m.DisplayName)
+ 		if displayName == "" {
+ 			displayName = id
+ 		}
+ 		models = append(models, &registry.ModelInfo{
+ 			ID:          id,
+ 			Object:      "model",
+ 			OwnedBy:     "free-pi",
+ 			Type:        "freepi",
+ 			DisplayName: displayName,
+ 			Thinking: &registry.ThinkingSupport{
+ 				Levels: []string{"low", "medium", "high", "max"},
+ 			},
+ 		})
+ 	}
+ 	return models
+ }
