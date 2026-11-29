@@ -711,58 +711,32 @@ func (h *Handler) RequestFreePiToken(c *gin.Context) {
 
 	fmt.Println("Initializing Free Pi authentication...")
 
+	flow := strings.ToLower(strings.TrimSpace(c.Query("flow")))
+	if flow != "device" {
+		// Browser sign-in (free-pi-cli >= 0.6.28 default); device flow is opt-in.
+		flow = "connect"
+	}
+
 	state := fmt.Sprintf("fpi-%d", time.Now().UnixNano())
-	// Initialize Free Pi auth service
 	freepiAuth := freepi.NewFreePiAuth(h.cfg)
-
-	// Start the device flow (device code + consent)
-	deviceFlow, errStartDeviceFlow := freepiAuth.StartDeviceFlow(ctx)
-	if errStartDeviceFlow != nil {
-		log.Errorf("Failed to generate authorization URL: %v", errStartDeviceFlow)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
-		return
-	}
-	authURL := deviceFlow.VerificationURIComplete
-	if authURL == "" {
-		authURL = deviceFlow.VerificationURI
-	}
-
 	RegisterOAuthSession(state, "freepi")
 
-	go func() {
-		pollCtx, cancelPoll := context.WithCancel(ctx)
-		defer cancelPoll()
-		go watchOAuthSessionCancel(pollCtx, cancelPoll, state, "freepi")
-
-		fmt.Println("Waiting for authentication...")
-		authBundle, errWaitForAuthorization := freepiAuth.WaitForAuthorization(pollCtx, deviceFlow)
-		if errWaitForAuthorization != nil {
-			if !IsOAuthSessionPending(state, "freepi") {
-				return
-			}
-			SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", errWaitForAuthorization))
-			fmt.Printf("Authentication failed: %v\n", errWaitForAuthorization)
-			return
-		}
+	// finish persists a completed login; fail records the error on the session.
+	finish := func(authBundle *freepi.FreePiAuthBundle) {
 		if !IsOAuthSessionPending(state, "freepi") {
 			return
 		}
-
-		// Create token storage
 		tokenStorage := freepiAuth.CreateTokenStorage(authBundle)
-
 		metadata := map[string]any{
 			"type":         "freepi",
 			"access_token": authBundle.TokenData.AccessToken,
 			"token_type":   authBundle.TokenData.TokenType,
 			"timestamp":    time.Now().UnixMilli(),
 		}
-
 		label := "Free Pi User"
 		if strings.TrimSpace(authBundle.Login) != "" {
 			label = strings.TrimSpace(authBundle.Login)
 		}
-
 		fileName := fmt.Sprintf("freepi-%d.json", time.Now().UnixMilli())
 		record := &coreauth.Auth{
 			ID:       fileName,
@@ -781,18 +755,86 @@ func (h *Handler) RequestFreePiToken(c *gin.Context) {
 			SetOAuthSessionError(state, "Failed to save authentication tokens")
 			return
 		}
-
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
-		fmt.Println("You can now use Free Pi services through this CLI")
 		CompleteOAuthSession(state)
+	}
+	fail := func(err error) {
+		if err == nil || !IsOAuthSessionPending(state, "freepi") {
+			return
+		}
+		SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", err))
+		fmt.Printf("Authentication failed: %v\n", err)
+	}
+
+	if flow == "device" {
+		deviceFlow, errStartDeviceFlow := freepiAuth.StartDeviceFlow(ctx)
+		if errStartDeviceFlow != nil {
+			log.Errorf("Failed to generate authorization URL: %v", errStartDeviceFlow)
+			SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", errStartDeviceFlow))
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
+			return
+		}
+		authURL := deviceFlow.VerificationURIComplete
+		if authURL == "" {
+			authURL = deviceFlow.VerificationURI
+		}
+
+		go func() {
+			pollCtx, cancelPoll := context.WithCancel(ctx)
+			defer cancelPoll()
+			go watchOAuthSessionCancel(pollCtx, cancelPoll, state, "freepi")
+
+			fmt.Println("Waiting for authentication...")
+			authBundle, errWait := freepiAuth.WaitForAuthorization(pollCtx, deviceFlow)
+			if errWait != nil {
+				fail(errWait)
+				return
+			}
+			finish(authBundle)
+		}()
+
+		response := gin.H{"status": "ok", "url": authURL, "state": state, "flow": "device"}
+		if userCode := strings.TrimSpace(deviceFlow.UserCode); userCode != "" {
+			response["user_code"] = userCode
+		}
+		if deviceFlow.ExpiresIn > 0 {
+			response["expires_in"] = deviceFlow.ExpiresIn
+		}
+		c.JSON(200, response)
+		return
+	}
+
+	connectFlow, errStartConnect := freepiAuth.StartConnectFlow(ctx)
+	if errStartConnect != nil {
+		log.Errorf("Failed to start Free Pi browser sign-in: %v", errStartConnect)
+		SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", errStartConnect))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to start browser sign-in"})
+		return
+	}
+
+	go func() {
+		pollCtx, cancelPoll := context.WithCancel(ctx)
+		defer cancelPoll()
+		go watchOAuthSessionCancel(pollCtx, cancelPoll, state, "freepi")
+
+		fmt.Println("Waiting for browser sign-in...")
+		authBundle, errWait := freepiAuth.WaitForConnectAuthorization(pollCtx, connectFlow)
+		if errWait != nil {
+			fail(errWait)
+			return
+		}
+		finish(authBundle)
 	}()
 
-	response := gin.H{"status": "ok", "url": authURL, "state": state, "flow": "device"}
-	if userCode := strings.TrimSpace(deviceFlow.UserCode); userCode != "" {
-		response["user_code"] = userCode
+	response := gin.H{
+		"status":       "ok",
+		"url":          connectFlow.ConnectURL,
+		"state":        state,
+		"flow":         "connect",
+		"confirm_code": connectFlow.ConfirmCode,
 	}
-	if deviceFlow.ExpiresIn > 0 {
-		response["expires_in"] = deviceFlow.ExpiresIn
+	if connectFlow.ExpiresIn > 0 {
+		response["expires_in"] = connectFlow.ExpiresIn
 	}
 	c.JSON(200, response)
 }

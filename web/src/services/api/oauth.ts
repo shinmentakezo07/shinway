@@ -13,6 +13,10 @@ export type BuiltInOAuthProvider = 'codex' | 'anthropic' | 'antigravity' | 'kimi
 export interface OAuthStartResponse {
   url: string;
   state?: string;
+  flow?: 'connect' | 'device';
+  user_code?: string;
+  confirm_code?: string;
+  expires_in?: number;
 }
 
 export interface OAuthCallbackResponse {
@@ -30,11 +34,14 @@ const normalizeProviderForManagementPath = (provider: string): string => {
 };
 
 export const oauthApi = {
-  startAuth: (provider: string) => {
+  startAuth: (provider: string, flow?: 'connect' | 'device') => {
     const providerKey = normalizeProviderForManagementPath(provider);
     const params: Record<string, string | boolean> = {};
     if (WEBUI_SUPPORTED.has(providerKey)) {
       params.is_webui = true;
+    }
+    if (providerKey === 'freepi' && flow) {
+      params.flow = flow;
     }
     return apiClient.get<OAuthStartResponse>(`/${providerKey}-auth-url`, {
       params: Object.keys(params).length ? params : undefined,

@@ -36,6 +36,12 @@ interface ProviderState {
   callbackError?: string;
   /** Set once the manual callback succeeds; the status poll must not override it. */
   callbackConsumed?: boolean;
+  /** Free Pi login method: browser connect (default) or GitHub device code. */
+  flow?: 'connect' | 'device';
+  /** Free Pi browser sign-in confirmation code. */
+  confirmCode?: string;
+  /** Free Pi device-flow user code. */
+  userCode?: string;
 }
 
 interface VertexImportResult {
@@ -420,7 +426,7 @@ export function OAuthPage() {
     pollingTimers.current[provider] = timer;
   };
 
-  const startAuth = async (provider: string) => {
+  const startAuth = async (provider: string, flow?: 'connect' | 'device') => {
     clearProviderTimers(provider);
     updateProviderState(provider, {
       url: undefined,
@@ -432,9 +438,12 @@ export function OAuthPage() {
       callbackError: undefined,
       callbackConsumed: false,
       callbackUrl: '',
+      flow,
+      confirmCode: undefined,
+      userCode: undefined,
     });
     try {
-      const res = await oauthApi.startAuth(provider);
+      const res = await oauthApi.startAuth(provider, flow);
       if (!res.state) {
         const message = t('auth_login.missing_state');
         updateProviderState(provider, {
@@ -452,6 +461,9 @@ export function OAuthPage() {
         state: res.state,
         status: 'waiting',
         polling: true,
+        flow: res.flow ?? flow,
+        confirmCode: res.confirm_code,
+        userCode: res.user_code,
       });
       startPolling(provider, res.state);
     } catch (err: unknown) {
@@ -628,6 +640,19 @@ export function OAuthPage() {
                 {loginButtonLabel}
               </Button>
             </div>
+          ) : provider.id === 'freepi' ? (
+            <div className={styles.featuredActions}>
+              <Button onClick={() => startAuth(provider.id, 'connect')} loading={state.polling}>
+                {t('auth_login.freepi_oauth_button_browser')}
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => startAuth(provider.id, 'device')}
+                loading={state.polling}
+              >
+                {t('auth_login.freepi_oauth_button_device')}
+              </Button>
+            </div>
           ) : (
             <Button onClick={() => startAuth(provider.id)} loading={state.polling}>
               {loginButtonLabel}
@@ -657,6 +682,12 @@ export function OAuthPage() {
                   {getProviderText(provider, 'open_link')}
                 </Button>
               </div>
+            </div>
+          )}
+          {(state.confirmCode || state.userCode) && (
+            <div className={styles.authUrlBox}>
+              <div className={styles.authUrlLabel}>{t('auth_login.freepi_code_label')}</div>
+              <div className={styles.authUrlValue}>{state.confirmCode || state.userCode}</div>
             </div>
           )}
           {canSubmitCallback && (
