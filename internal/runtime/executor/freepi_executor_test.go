@@ -68,6 +68,15 @@ func TestFreePiMarkerPrependsSystemMessage(t *testing.T) {
 	}
 }
 
+func TestFreePiMarkerOpenAIEmptyMessagesDoesNotPanic(t *testing.T) {
+	payload := []byte(`{"model":"m","messages":[]}`)
+	out := injectFreePiMarker(payload, "openai", "<!-- fpgw-t-ffffffffffff -->")
+	validJSON(t, out)
+	if string(out) != string(payload) {
+		t.Fatalf("empty messages must pass through unchanged, got %s", out)
+	}
+}
+
 func TestFreePiMarkerAnthropic(t *testing.T) {
 	stringForm := []byte(`{"system":"a\nb","messages":[{"role":"user","content":"hi"}]}`)
 	out := injectFreePiMarker(stringForm, "claude", "<!-- fpgw-t-cccccccccccc -->")

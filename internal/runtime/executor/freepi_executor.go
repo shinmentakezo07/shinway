@@ -258,7 +258,11 @@ func injectFreePiMarkerOpenAI(payload []byte, note string) []byte {
 	if !messages.IsArray() {
 		return payload
 	}
-	first := messages.Array()[0]
+	items := messages.Array()
+	if len(items) == 0 {
+		return payload
+	}
+	first := items[0]
 	if first.Get("role").String() == "system" {
 		content := first.Get("content")
 		switch {
