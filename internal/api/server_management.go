@@ -195,6 +195,7 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.GET("/kimi-auth-url", s.mgmt.RequestKimiToken)
 		mgmt.GET("/freepi-auth-url", s.mgmt.RequestFreePiToken)
 		mgmt.GET("/deepai-auth-url", s.mgmt.RequestDeepAIToken)
+		mgmt.POST("/deepai-auth-callback", s.mgmt.SubmitDeepAICallback)
 		mgmt.GET("/xai-auth-url", s.mgmt.RequestXAIToken)
 		mgmt.GET("/get-auth-status", s.mgmt.GetAuthStatus)
 		mgmt.DELETE("/oauth-session", s.mgmt.CancelAuthSession)

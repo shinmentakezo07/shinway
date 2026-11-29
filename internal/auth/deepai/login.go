@@ -156,6 +156,42 @@ func (s *LoginSession) expire() {
 	}
 }
 
+// SubmitCallback completes the sign-in from a pasted callback URL instead of
+// the loopback listener, for deployments where the browser cannot reach this
+// process. On exchange failure the session is failed as well, matching the
+// listener path.
+func (s *LoginSession) SubmitCallback(rawURL string) error {
+	if s == nil {
+		return errors.New("deepai: no sign-in session")
+	}
+	select {
+	case <-s.doneCh:
+		return errors.New("deepai: sign-in session is no longer pending")
+	default:
+	}
+	code, cbState, ok := ParseCallbackURL(rawURL)
+	if !ok || code == "" || len(code) > 4096 {
+		return errors.New("deepai: invalid callback URL")
+	}
+	if subtle.ConstantTimeCompare([]byte(cbState), []byte(s.State)) != 1 {
+		return errors.New("deepai: callback state mismatch")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	client := s.client
+	if client == nil {
+		client = NewClient(nil, "")
+	}
+	creds, err := client.ExchangeCode(ctx, code, s.Verifier)
+	if err != nil {
+		err = fmt.Errorf("deepai: exchange pasted callback: %w", err)
+		s.setResult(nil, err)
+		return err
+	}
+	s.setResult(creds, nil)
+	return nil
+}
+
 // ParseCallbackURL extracts code/state from a pasted callback URL or query
 // string, for deployments where the loopback listener is unreachable.
 func ParseCallbackURL(raw string) (code, state string, ok bool) {

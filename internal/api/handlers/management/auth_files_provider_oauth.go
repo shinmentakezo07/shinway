@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -857,8 +858,10 @@ func (h *Handler) RequestDeepAIToken(c *gin.Context) {
 		return
 	}
 	RegisterOAuthSession(state, "deepai")
+	registerDeepAILogin(state, login)
 
 	go func() {
+		defer unregisterDeepAILogin(state)
 		defer login.Close()
 		pollCtx, cancelPoll := context.WithCancel(ctx)
 		defer cancelPoll()
@@ -918,6 +921,66 @@ func (h *Handler) RequestDeepAIToken(c *gin.Context) {
 		"state":  state,
 		"flow":   "browser",
 	})
+}
+
+var (
+	deepaiLoginMu       sync.Mutex
+	deepaiLoginSessions = map[string]*deepai.LoginSession{}
+)
+
+func registerDeepAILogin(state string, login *deepai.LoginSession) {
+	deepaiLoginMu.Lock()
+	deepaiLoginSessions[state] = login
+	deepaiLoginMu.Unlock()
+}
+
+func unregisterDeepAILogin(state string) {
+	deepaiLoginMu.Lock()
+	delete(deepaiLoginSessions, state)
+	deepaiLoginMu.Unlock()
+}
+
+type deepaiCallbackRequest struct {
+	State string `json:"state"`
+	URL   string `json:"url"`
+}
+
+// SubmitDeepAICallback completes a pending DeepAI browser sign-in from a
+// callback URL pasted by the user, for deployments where the loopback listener
+// is unreachable from the browser.
+func (h *Handler) SubmitDeepAICallback(c *gin.Context) {
+	var req deepaiCallbackRequest
+	if errBind := c.ShouldBindJSON(&req); errBind != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	rawURL := strings.TrimSpace(req.URL)
+	if rawURL == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "callback url is required"})
+		return
+	}
+	state := strings.TrimSpace(req.State)
+	if state == "" {
+		_, parsedState, _ := deepai.ParseCallbackURL(rawURL)
+		state = parsedState
+	}
+	if state == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "callback url is missing state"})
+		return
+	}
+	deepaiLoginMu.Lock()
+	login, ok := deepaiLoginSessions[state]
+	deepaiLoginMu.Unlock()
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "no pending DeepAI sign-in session"})
+		return
+	}
+	if errSubmit := login.SubmitCallback(rawURL); errSubmit != nil {
+		log.Errorf("DeepAI pasted callback failed: %v", errSubmit)
+		c.JSON(http.StatusBadGateway, gin.H{"error": errSubmit.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
 // watchOAuthSessionCancel cancels pollCtx once the OAuth session is no longer pending.

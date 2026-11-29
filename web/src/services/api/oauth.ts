@@ -67,4 +67,7 @@ export const oauthApi = {
       redirect_url: redirectUrl,
     });
   },
+
+  submitDeepaiCallback: (url: string, state?: string) =>
+    apiClient.post<OAuthCallbackResponse>('/deepai-auth-callback', { url, state }),
 };

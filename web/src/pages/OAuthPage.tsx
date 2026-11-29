@@ -128,7 +128,7 @@ const PROVIDERS: BuiltInOAuthProviderCard[] = [
 ];
 
 const BUILTIN_PROVIDER_IDS = new Set<string>(PROVIDERS.map((provider) => provider.id));
-const CALLBACK_SUPPORTED = new Set<string>(['codex', 'anthropic', 'antigravity', 'xai']);
+const CALLBACK_SUPPORTED = new Set<string>(['codex', 'anthropic', 'antigravity', 'xai', 'deepai']);
 const XAI_CALLBACK_URL = 'http://127.0.0.1:56121/callback';
 const KIMI_SIGN_UP_URL = 'https://www.kimi.com/code/?aff=cliproxyapi';
 const SUCCESS_RESET_DELAY_MS = 5000;
@@ -521,11 +521,17 @@ export function OAuthPage() {
       callbackError: undefined,
     });
     try {
-      await oauthApi.submitCallback(provider, redirectUrl);
+      if (provider === 'deepai') {
+        await oauthApi.submitDeepaiCallback(callbackInput, states[provider]?.state);
+      } else {
+        await oauthApi.submitCallback(provider, redirectUrl);
+      }
       updateProviderState(provider, {
         callbackSubmitting: false,
         callbackStatus: 'success',
-        callbackConsumed: true,
+        // DeepAI completes server-side; keep polling so the status poll can
+        // finish the flow, instead of treating the paste as the final word.
+        callbackConsumed: provider !== 'deepai',
       });
       showNotification(t('auth_login.oauth_callback_success'), 'success');
     } catch (err: unknown) {
