@@ -50,6 +50,15 @@ type responsesSSEFramer struct {
 	outputItems          map[int][]byte
 	outputOrder          []int
 	unindexedOutputItems [][]byte
+	responseID           string
+}
+
+// ResponseID returns the response id seen on response.created, if any.
+func (f *responsesSSEFramer) ResponseID() string {
+	if f == nil {
+		return ""
+	}
+	return f.responseID
 }
 
 func (f *responsesSSEFramer) WriteChunk(w io.Writer, chunk []byte) {
@@ -107,6 +116,10 @@ func (f *responsesSSEFramer) repairFrame(frame []byte) []byte {
 	}
 
 	switch gjson.GetBytes(payload, "type").String() {
+	case "response.created":
+		if id := gjson.GetBytes(payload, "response.id").String(); id != "" {
+			f.responseID = id
+		}
 	case "response.output_item.done":
 		f.recordOutputItem(payload)
 	case "response.completed":
@@ -571,8 +584,13 @@ func (h *OpenAIResponsesAPIHandler) forwardResponsesStream(c *gin.Context, flush
 			if errMsg.Error != nil && errMsg.Error.Error() != "" {
 				errText = errMsg.Error.Error()
 			}
+			// Emit the generic error event first for clients that only inspect
+			// "error", then the terminal response.failed event required by the
+			// Responses stream state machine.
 			chunk := handlers.BuildOpenAIResponsesStreamErrorChunk(status, errText, 0)
 			_, _ = fmt.Fprintf(c.Writer, "\nevent: error\ndata: %s\n\n", string(chunk))
+			failed := handlers.BuildOpenAIResponsesFailedEvent(status, errText, 1, framer.ResponseID())
+			_, _ = fmt.Fprintf(c.Writer, "event: response.failed\ndata: %s\n\n", string(failed))
 		},
 		WriteDone: func() {
 			framer.Flush(c.Writer)

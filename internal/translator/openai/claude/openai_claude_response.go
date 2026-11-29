@@ -452,6 +452,9 @@ func convertOpenAINonStreamingToAnthropic(rawJSON []byte) [][]byte {
 		if textContent != "" {
 			block := []byte(`{"type":"text","text":""}`)
 			block, _ = sjson.SetBytes(block, "text", textContent)
+			if citations := openAIAnnotationsToClaudeCitations(choice.Get("message.annotations")); len(citations) > 0 {
+				block, _ = sjson.SetRawBytes(block, "citations", citations)
+			}
 			out, _ = sjson.SetRawBytes(out, "content.-1", block)
 		}
 
@@ -496,6 +499,42 @@ func convertOpenAINonStreamingToAnthropic(rawJSON []byte) [][]byte {
 	}
 
 	return [][]byte{out}
+}
+
+// openAIAnnotationsToClaudeCitations converts OpenAI url/file citation
+// annotations into Claude citation objects attached to a text block.
+func openAIAnnotationsToClaudeCitations(annotations gjson.Result) []byte {
+	if !annotations.IsArray() || len(annotations.Array()) == 0 {
+		return nil
+	}
+	var items []string
+	annotations.ForEach(func(_, annotation gjson.Result) bool {
+		switch annotation.Get("type").String() {
+		case "url_citation":
+			url := annotation.Get("url").String()
+			if url == "" {
+				return true
+			}
+			citation := []byte(`{"type":"web_search_result_location","url":"","title":""}`)
+			citation, _ = sjson.SetBytes(citation, "url", url)
+			citation, _ = sjson.SetBytes(citation, "title", annotation.Get("title").String())
+			items = append(items, string(citation))
+		case "file_citation":
+			fileID := annotation.Get("file_id").String()
+			if fileID == "" {
+				return true
+			}
+			citation := []byte(`{"type":"document","file_id":"","title":""}`)
+			citation, _ = sjson.SetBytes(citation, "file_id", fileID)
+			citation, _ = sjson.SetBytes(citation, "title", annotation.Get("filename").String())
+			items = append(items, string(citation))
+		}
+		return true
+	})
+	if len(items) == 0 {
+		return nil
+	}
+	return []byte("[" + strings.Join(items, ",") + "]")
 }
 
 // mapOpenAIFinishReasonToAnthropic maps OpenAI finish reasons to Anthropic equivalents
@@ -723,6 +762,9 @@ func ConvertOpenAIResponseToClaudeNonStream(_ context.Context, _ string, origina
 					if textContent != "" {
 						block := []byte(`{"type":"text","text":""}`)
 						block, _ = sjson.SetBytes(block, "text", textContent)
+						if citations := openAIAnnotationsToClaudeCitations(message.Get("annotations")); len(citations) > 0 {
+							block, _ = sjson.SetRawBytes(block, "citations", citations)
+						}
 						out, _ = sjson.SetRawBytes(out, "content.-1", block)
 					}
 				}

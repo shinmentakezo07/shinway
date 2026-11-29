@@ -37,7 +37,13 @@ func TestForwardResponsesStreamTerminalErrorUsesResponsesErrorChunk(t *testing.T
 	if !strings.Contains(body, `"type":"error"`) {
 		t.Fatalf("expected responses error chunk, got: %q", body)
 	}
-	if strings.Contains(body, `"error":{`) {
-		t.Fatalf("expected streaming error chunk (top-level type), got HTTP error body: %q", body)
+	if !strings.Contains(body, `"type":"response.failed"`) {
+		t.Fatalf("expected terminal response.failed event, got: %q", body)
+	}
+	// Guard against leaking a non-streaming HTTP error body as the data
+	// payload. response.failed legitimately nests an error object, so check
+	// for a payload that starts with the HTTP error shape instead.
+	if strings.Contains(body, `data: {"error":`) {
+		t.Fatalf("expected streaming error chunks, got HTTP error body: %q", body)
 	}
 }

@@ -434,6 +434,14 @@ func convertOpenAIResponsesRequestToClaude(modelName string, inputRawJSON []byte
 	}
 	flushPendingReasoning()
 	flushPendingToolUses()
+
+	// OpenAI truncation="auto" drops leading conversation items when the input
+	// exceeds the model window. Claude rejects oversized requests outright, so
+	// mirror that behavior instead of forwarding a request that will 400.
+	if truncation := strings.ToLower(strings.TrimSpace(root.Get("truncation").String())); truncation == "auto" {
+		messageBlocks = truncateClaudeMessagesToInputLimit(messageBlocks, modelName)
+	}
+
 	out = common.SetRawArrayItems(out, "messages", messageBlocks)
 
 	includedToolNames := map[string]struct{}{}
@@ -889,4 +897,51 @@ func isUnsupportedOpenAIBuiltinToolType(toolType string) bool {
 	default:
 		return false
 	}
+}
+
+// claudeTruncationByteBudget converts an input-token limit into a conservative
+// byte budget. Roughly four bytes per token is the common English estimate, and
+// reserving 15% headroom covers tool schemas and non-English text; dropping a
+// few extra early turns is cheaper than a 400 from the upstream.
+func claudeTruncationByteBudget(modelName string) int {
+	limit := registry.DefaultClaudeMaxInputTokens
+	if info := registry.LookupModelInfo(modelName, "claude"); info != nil && info.InputTokenLimit > 0 {
+		limit = info.InputTokenLimit
+	}
+	if limit <= 0 {
+		return 0
+	}
+	return int(float64(limit) * 4 * 0.85)
+}
+
+// truncateClaudeMessagesToInputLimit drops the oldest messages until the
+// serialized conversation fits the budget. The most recent turn is always kept
+// so a request never becomes empty.
+func truncateClaudeMessagesToInputLimit(messages [][]byte, modelName string) [][]byte {
+	budget := claudeTruncationByteBudget(modelName)
+	if budget <= 0 || len(messages) == 0 {
+		return messages
+	}
+
+	total := 0
+	for _, msg := range messages {
+		total += len(msg)
+	}
+	if total <= budget {
+		return messages
+	}
+
+	start := 0
+	for start < len(messages)-1 && total > budget {
+		total -= len(messages[start])
+		start++
+	}
+	if start == 0 {
+		return messages
+	}
+	log.Warnf(
+		"claude responses translator: truncation=auto dropped %d leading messages for model %s",
+		start, modelName,
+	)
+	return messages[start:]
 }

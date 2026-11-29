@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -102,5 +103,41 @@ func TestConvertClaudeResponseToOpenAIResponsesNonStreamMaxTokensIncomplete(t *t
 	}
 	if got := gjson.GetBytes(out, "incomplete_details.reason").String(); got != "max_output_tokens" {
 		t.Fatalf("incomplete_details.reason = %q, want max_output_tokens", got)
+	}
+}
+
+func TestTruncateClaudeMessagesToInputLimitDropsOldest(t *testing.T) {
+	short := []byte(`{"role":"user","content":"ok"}`)
+	long := bytes.Repeat([]byte("x"), 20000)
+	big := []byte(`{"role":"user","content":"`)
+	big = append(big, long...)
+	big = append(big, []byte(`"}`)...)
+
+	messages := [][]byte{short, big}
+	// 200k-token budget * 4 bytes * 0.85 ~= 680KB; big is ~20KB so nothing drops.
+	out := truncateClaudeMessagesToInputLimit(messages, "claude-sonnet-4-5")
+	if len(out) != 2 {
+		t.Fatalf("expected 2 messages, got %d", len(out))
+	}
+
+	// A payload whose total exceeds the default ~680KB byte budget must drop
+	// leading messages while keeping the newest turn.
+	huge := bytes.Repeat([]byte("y"), 300000)
+	bigMsg := func() []byte {
+		msg := []byte(`{"role":"user","content":"`)
+		msg = append(msg, huge...)
+		msg = append(msg, []byte(`"}`)...)
+		return msg
+	}
+	overflow := [][]byte{bigMsg(), bigMsg(), bigMsg()}
+	trimmed := truncateClaudeMessagesToInputLimit(overflow, "claude-sonnet-4-5")
+	if len(trimmed) >= len(overflow) {
+		t.Fatalf("expected truncation, got %d messages", len(trimmed))
+	}
+	if len(trimmed) == 0 {
+		t.Fatalf("truncation must keep at least one message")
+	}
+	if !bytes.Contains(trimmed[len(trimmed)-1], []byte(`"role":"user"`)) {
+		t.Fatalf("newest message must be preserved")
 	}
 }

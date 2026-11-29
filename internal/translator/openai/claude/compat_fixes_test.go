@@ -76,3 +76,33 @@ func TestConvertOpenAIResponseToClaudeNonStreamRefusal(t *testing.T) {
 		t.Fatalf("content.0.text = %q", got)
 	}
 }
+
+func TestConvertOpenAIResponseToClaudeNonStreamMapsAnnotationsToCitations(t *testing.T) {
+	raw := []byte(`{
+		"id":"chatcmpl-1",
+		"choices":[{"index":0,"message":{
+			"role":"assistant",
+			"content":"See the docs.",
+			"annotations":[
+				{"type":"url_citation","url":"https://docs.example.com/a","title":"Doc A"},
+				{"type":"file_citation","file_id":"file-7","filename":"spec.pdf"}
+			]
+		},"finish_reason":"stop"}],
+		"usage":{"prompt_tokens":1,"completion_tokens":3}
+	}`)
+	out := ConvertOpenAIResponseToClaudeNonStream(context.Background(), "", nil, nil, raw, nil)
+
+	citations := gjson.GetBytes(out, "content.0.citations")
+	if !citations.IsArray() || len(citations.Array()) != 2 {
+		t.Fatalf("citations = %s, want 2 entries", citations.Raw)
+	}
+	if got := citations.Array()[0].Get("type").String(); got != "web_search_result_location" {
+		t.Fatalf("citation[0] type = %q, want web_search_result_location", got)
+	}
+	if got := citations.Array()[0].Get("url").String(); got != "https://docs.example.com/a" {
+		t.Fatalf("citation[0] url = %q", got)
+	}
+	if got := citations.Array()[1].Get("type").String(); got != "document" {
+		t.Fatalf("citation[1] type = %q, want document", got)
+	}
+}
