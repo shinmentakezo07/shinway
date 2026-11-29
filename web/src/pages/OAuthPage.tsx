@@ -22,6 +22,7 @@ import iconKimiDark from '@/assets/icons/kimi-dark.svg';
 import iconVertex from '@/assets/icons/vertex.svg';
 import iconGrok from '@/assets/icons/grok.svg';
 import iconGrokDark from '@/assets/icons/grok-dark.svg';
+import iconFreepi from '@/assets/icons/freepi.svg';
 
 interface ProviderState {
   url?: string;
@@ -104,6 +105,12 @@ const PROVIDERS: BuiltInOAuthProviderCard[] = [
     id: 'xai',
     titleKey: 'auth_login.xai_oauth_title',
     icon: { light: iconGrok, dark: iconGrokDark },
+  },
+  {
+    kind: 'builtin',
+    id: 'freepi',
+    titleKey: 'auth_login.freepi_oauth_title',
+    icon: iconFreepi,
   },
 ];
 

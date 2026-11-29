@@ -44,6 +44,7 @@ export const OAUTH_PROVIDER_PRESETS = [
   'claude',
   'codex',
   'kimi',
+  'freepi',
 ];
 
 const OAUTH_PROVIDER_EXCLUDES = new Set(['all', 'unknown', 'empty']);
@@ -115,6 +116,11 @@ export const TYPE_COLORS: Record<string, TypeColorSet> = {
   vertex: {
     light: { bg: '#e4edfd', text: '#2b5fbc' },
     dark: { bg: '#1a3d80', text: '#89b3f7' },
+  },
+  // Free Pi: GitHub-device-flow auth; neutral slate treatment, distinct from graphite xai
+  freepi: {
+    light: { bg: '#e8eef5', text: '#1f4068' },
+    dark: { bg: '#1f2b3a', text: '#9fc3e8' },
   },
   empty: {
     light: { bg: '#f5f5f5', text: '#616161' },

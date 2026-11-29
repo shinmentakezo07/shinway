@@ -141,6 +141,11 @@ func (s *Service) registerModelsForAuthWithCache(ctx context.Context, a *coreaut
 	case "kimi":
 		models = registry.GetKimiModels()
 		models = applyExcludedModels(models, excluded)
+	case "freepi":
+		// Free Pi has no embedded catalog: its model list is fetched live from
+		// the unauthenticated /client-version endpoint and cached briefly.
+		models = s.fetchFreePiModels(ctx, a)
+		models = applyExcludedModels(models, excluded)
 	case "xai":
 		models = registry.GetXAIModels()
 		if entry := s.resolveConfigXAIKey(a); entry != nil {

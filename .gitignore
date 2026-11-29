@@ -63,7 +63,7 @@ _bmad-output/*
 .DS_Store
 ._*
 .gocache/
-shinway
+/shinway
 # Local build artifacts
 server
 # Local Claude Code settings

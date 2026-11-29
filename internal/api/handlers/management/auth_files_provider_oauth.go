@@ -17,6 +17,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/antigravity"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/claude"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/codex"
+	"github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
 	"github.com/shinmentakezo07/shinway/v7/internal/auth/kimi"
 	xaiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/xai"
 	"github.com/shinmentakezo07/shinway/v7/internal/misc"
@@ -691,6 +692,98 @@ func (h *Handler) RequestKimiToken(c *gin.Context) {
 
 		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
 		fmt.Println("You can now use Kimi services through this CLI")
+		CompleteOAuthSession(state)
+	}()
+
+	response := gin.H{"status": "ok", "url": authURL, "state": state, "flow": "device"}
+	if userCode := strings.TrimSpace(deviceFlow.UserCode); userCode != "" {
+		response["user_code"] = userCode
+	}
+	if deviceFlow.ExpiresIn > 0 {
+		response["expires_in"] = deviceFlow.ExpiresIn
+	}
+	c.JSON(200, response)
+}
+
+func (h *Handler) RequestFreePiToken(c *gin.Context) {
+	ctx := context.Background()
+	ctx = PopulateAuthContext(ctx, c)
+
+	fmt.Println("Initializing Free Pi authentication...")
+
+	state := fmt.Sprintf("fpi-%d", time.Now().UnixNano())
+	// Initialize Free Pi auth service
+	freepiAuth := freepi.NewFreePiAuth(h.cfg)
+
+	// Start the device flow (device code + consent)
+	deviceFlow, errStartDeviceFlow := freepiAuth.StartDeviceFlow(ctx)
+	if errStartDeviceFlow != nil {
+		log.Errorf("Failed to generate authorization URL: %v", errStartDeviceFlow)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to generate authorization url"})
+		return
+	}
+	authURL := deviceFlow.VerificationURIComplete
+	if authURL == "" {
+		authURL = deviceFlow.VerificationURI
+	}
+
+	RegisterOAuthSession(state, "freepi")
+
+	go func() {
+		pollCtx, cancelPoll := context.WithCancel(ctx)
+		defer cancelPoll()
+		go watchOAuthSessionCancel(pollCtx, cancelPoll, state, "freepi")
+
+		fmt.Println("Waiting for authentication...")
+		authBundle, errWaitForAuthorization := freepiAuth.WaitForAuthorization(pollCtx, deviceFlow)
+		if errWaitForAuthorization != nil {
+			if !IsOAuthSessionPending(state, "freepi") {
+				return
+			}
+			SetOAuthSessionError(state, oauthSessionErrorWithCause("Authentication failed", errWaitForAuthorization))
+			fmt.Printf("Authentication failed: %v\n", errWaitForAuthorization)
+			return
+		}
+		if !IsOAuthSessionPending(state, "freepi") {
+			return
+		}
+
+		// Create token storage
+		tokenStorage := freepiAuth.CreateTokenStorage(authBundle)
+
+		metadata := map[string]any{
+			"type":         "freepi",
+			"access_token": authBundle.TokenData.AccessToken,
+			"token_type":   authBundle.TokenData.TokenType,
+			"timestamp":    time.Now().UnixMilli(),
+		}
+
+		label := "Free Pi User"
+		if strings.TrimSpace(authBundle.Login) != "" {
+			label = strings.TrimSpace(authBundle.Login)
+		}
+
+		fileName := fmt.Sprintf("freepi-%d.json", time.Now().UnixMilli())
+		record := &coreauth.Auth{
+			ID:       fileName,
+			Provider: "freepi",
+			FileName: fileName,
+			Label:    label,
+			Storage:  tokenStorage,
+			Metadata: metadata,
+		}
+		if errGuard := guardOAuthSessionPendingForSave(state, "freepi"); errGuard != nil {
+			return
+		}
+		savedPath, errSave := h.saveTokenRecord(ctx, record)
+		if errSave != nil {
+			log.Errorf("Failed to save authentication tokens: %v", errSave)
+			SetOAuthSessionError(state, "Failed to save authentication tokens")
+			return
+		}
+
+		fmt.Printf("Authentication successful! Token saved to %s\n", savedPath)
+		fmt.Println("You can now use Free Pi services through this CLI")
 		CompleteOAuthSession(state)
 	}()
 

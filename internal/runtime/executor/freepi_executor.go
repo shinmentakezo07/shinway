@@ -1,0 +1,328 @@
+package executor
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/google/uuid"
+	freepiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
+	"github.com/shinmentakezo07/shinway/v7/internal/config"
+	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
+	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
+	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+	log "github.com/sirupsen/logrus"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+const (
+	// FreePiProvider is the provider identifier for the Free Pi OAuth provider.
+	FreePiProvider = "freepi"
+	// FreePiAPIBaseURL is the OpenAI-compatible Free Pi gateway base URL.
+	FreePiAPIBaseURL = "https://api.freepi.ai/v1"
+)
+
+var (
+	freePiMarkerRE     = regexp.MustCompile(`\n*<!-- fpgw-t-[0-9a-f]{12} -->`)
+	freePiOwnerRefusal = regexp.MustCompile(`(?i)belongs to (?:a|another) free-?pi account`)
+)
+
+// FreePiExecutor is a stateless executor for the Free Pi OAuth provider.
+//
+// Free Pi exposes an OpenAI-compatible gateway ("/v1/chat/completions") but
+// authenticates with an OAuth bearer token stored in Auth.Metadata, not with an
+// API key in Auth.Attributes. All request/response translation is delegated to
+// OpenAICompatExecutor; this type injects the provider base URL, the OAuth
+// access token, the current x-client-version fingerprint, and a fresh
+// conversation identity per upstream attempt.
+type FreePiExecutor struct {
+	compat *OpenAICompatExecutor
+	cfg    *config.Config
+}
+
+// NewFreePiExecutor creates a new Free Pi executor.
+func NewFreePiExecutor(cfg *config.Config) *FreePiExecutor {
+	return &FreePiExecutor{
+		compat: NewOpenAICompatExecutor(FreePiProvider, cfg),
+		cfg:    cfg,
+	}
+}
+
+// Identifier returns the executor identifier.
+func (e *FreePiExecutor) Identifier() string { return FreePiProvider }
+
+// prepareAuth clones auth and populates the OpenAI-compat credential attributes
+// (base_url, api_key) plus the upstream fingerprint headers. A fresh
+// x-session-id is minted on every call: upstream allows one in-flight request
+// per session id, so a stable id would serialise turns on one account.
+func (e *FreePiExecutor) prepareAuth(auth *shinwayauth.Auth) *shinwayauth.Auth {
+	if auth == nil {
+		return nil
+	}
+	cloned := auth.Clone()
+	if cloned.Attributes == nil {
+		cloned.Attributes = make(map[string]string)
+	}
+	cloned.Attributes["base_url"] = FreePiAPIBaseURL
+	if token := freePiCreds(auth); token != "" {
+		cloned.Attributes["api_key"] = token
+	}
+	cloned.Attributes["header:x-client-version"] = freepiauth.ClientVersion()
+	cloned.Attributes["header:x-session-id"] = "fpgw-r-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	return cloned
+}
+
+// freePiCreds extracts the OAuth access token from auth.
+func freePiCreds(a *shinwayauth.Auth) string {
+	if a == nil {
+		return ""
+	}
+	if a.Metadata != nil {
+		if v, ok := a.Metadata["access_token"].(string); ok && strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	if a.Attributes != nil {
+		if v := a.Attributes["access_token"]; v != "" {
+			return v
+		}
+		if v := a.Attributes["api_key"]; v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ensureVersion refreshes x-client-version from /client-version when stale.
+func (e *FreePiExecutor) ensureVersion(ctx context.Context, auth *shinwayauth.Auth) {
+	freepiauth.EnsureClientVersion(ctx, helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0))
+}
+
+func freePiAuthID(auth *shinwayauth.Auth) string {
+	if auth == nil {
+		return ""
+	}
+	return auth.ID
+}
+
+// withFreshIdentity returns a copy of req whose payload carries a brand-new
+// fpgw-t marker in the system prompt. Any previous marker is replaced, never
+// stacked.
+func withFreshIdentity(req shinwayexecutor.Request, sourceFormat string) shinwayexecutor.Request {
+	note := "<!-- fpgw-t-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12] + " -->"
+	req.Payload = injectFreePiMarker(req.Payload, sourceFormat, note)
+	return req
+}
+
+func injectFreePiMarker(payload []byte, sourceFormat, note string) []byte {
+	if len(payload) == 0 {
+		return payload
+	}
+	switch strings.ToLower(strings.TrimSpace(sourceFormat)) {
+	case "claude", "anthropic":
+		return injectFreePiMarkerAnthropic(payload, note)
+	default:
+		return injectFreePiMarkerOpenAI(payload, note)
+	}
+}
+
+func swapFreePiMarkerText(text, note string) string {
+	return freePiMarkerRE.ReplaceAllString(text, "") + "\n\n" + note
+}
+
+// jsonQuote encodes a JSON string without HTML escaping so the literal
+// "<!-- fpgw-t-... -->" bytes reach upstream (the identity marker). Control
+// characters must be escaped or the injected payload is invalid JSON.
+func jsonQuote(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func freePiMarkerTextBlock(note string) string {
+	return `{"type":"text","text":` + jsonQuote(note) + `}`
+}
+
+func injectFreePiMarkerAnthropic(payload []byte, note string) []byte {
+	system := gjson.GetBytes(payload, "system")
+	switch {
+	case system.Type == gjson.String:
+		out, err := sjson.SetRawBytes(payload, "system", []byte(jsonQuote(swapFreePiMarkerText(system.String(), note))))
+		if err == nil {
+			return out
+		}
+	case system.IsArray():
+		raw := strings.TrimSpace(system.Raw)
+		if raw == "[]" {
+			raw = ""
+		} else {
+			raw = strings.TrimSuffix(raw, "]")
+		}
+		var updated string
+		if raw == "" {
+			updated = "[" + freePiMarkerTextBlock(note) + "]"
+		} else {
+			updated = raw + "," + freePiMarkerTextBlock(note) + "]"
+		}
+		out, err := sjson.SetRawBytes(payload, "system", []byte(updated))
+		if err == nil {
+			return out
+		}
+	default:
+		out, err := sjson.SetRawBytes(payload, "system", []byte(jsonQuote(note)))
+		if err == nil {
+			return out
+		}
+	}
+	return payload
+}
+
+func injectFreePiMarkerOpenAI(payload []byte, note string) []byte {
+	messages := gjson.GetBytes(payload, "messages")
+	if !messages.IsArray() {
+		return payload
+	}
+	first := messages.Array()[0]
+	if first.Get("role").String() == "system" {
+		content := first.Get("content")
+		switch {
+		case content.Type == gjson.String:
+			out, err := sjson.SetRawBytes(payload, "messages.0.content", []byte(jsonQuote(swapFreePiMarkerText(content.String(), note))))
+			if err == nil {
+				return out
+			}
+		case content.IsArray():
+			raw := strings.TrimSpace(content.Raw)
+			if raw == "[]" {
+				raw = ""
+			} else {
+				raw = strings.TrimSuffix(raw, "]")
+			}
+			var updated string
+			if raw == "" {
+				updated = "[" + freePiMarkerTextBlock(note) + "]"
+			} else {
+				updated = raw + "," + freePiMarkerTextBlock(note) + "]"
+			}
+			out, err := sjson.SetRawBytes(payload, "messages.0.content", []byte(updated))
+			if err == nil {
+				return out
+			}
+		default:
+			out, err := sjson.SetRawBytes(payload, "messages.0.content", []byte(jsonQuote(note)))
+			if err == nil {
+				return out
+			}
+		}
+		return payload
+	}
+	updated := `[{"role":"system","content":` + jsonQuote(note) + `},` + strings.TrimPrefix(strings.TrimSpace(messages.Raw), "[")
+	out, err := sjson.SetRawBytes(payload, "messages", []byte(updated))
+	if err != nil {
+		return payload
+	}
+	return out
+}
+
+func isFreePiOwnerRefusal(err error) bool {
+	return err != nil && freePiOwnerRefusal.MatchString(err.Error())
+}
+
+// Execute performs a non-streaming chat completion request to Free Pi.
+func (e *FreePiExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
+	e.ensureVersion(ctx, auth)
+	var (
+		resp shinwayexecutor.Response
+		err  error
+	)
+	for attempt := 1; attempt <= 2; attempt++ {
+		resp, err = e.compat.Execute(ctx, e.prepareAuth(auth), withFreshIdentity(req, opts.SourceFormat.String()), opts)
+		if err == nil {
+			return resp, nil
+		}
+		if attempt == 1 && freepiauth.NoteRequiredVersionFromBody(err.Error()) {
+			log.Warnf("freepi: upstream required a new client version (auth=%s, attempt=%d), retrying: %s", freePiAuthID(auth), attempt, err.Error())
+			continue
+		}
+		if attempt == 1 && isFreePiOwnerRefusal(err) {
+			log.Warnf("freepi: owner refusal despite fresh identity (auth=%s), reminting and retrying", freePiAuthID(auth))
+			continue
+		}
+		return resp, err
+	}
+	return resp, err
+}
+
+// ExecuteStream performs a streaming chat completion request to Free Pi.
+func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (*shinwayexecutor.StreamResult, error) {
+	e.ensureVersion(ctx, auth)
+	var (
+		result *shinwayexecutor.StreamResult
+		err    error
+	)
+	for attempt := 1; attempt <= 2; attempt++ {
+		result, err = e.compat.ExecuteStream(ctx, e.prepareAuth(auth), withFreshIdentity(req, opts.SourceFormat.String()), opts)
+		if err == nil {
+			return result, nil
+		}
+		if attempt == 1 && freepiauth.NoteRequiredVersionFromBody(err.Error()) {
+			log.Warnf("freepi: upstream required a new client version (auth=%s, attempt=%d), retrying: %s", freePiAuthID(auth), attempt, err.Error())
+			continue
+		}
+		if attempt == 1 && isFreePiOwnerRefusal(err) {
+			log.Warnf("freepi: owner refusal despite fresh identity (auth=%s), reminting and retrying", freePiAuthID(auth))
+			continue
+		}
+		return result, err
+	}
+	return result, err
+}
+
+// PrepareRequest injects Free Pi credentials into the outgoing HTTP request.
+func (e *FreePiExecutor) PrepareRequest(req *http.Request, auth *shinwayauth.Auth) error {
+	return e.compat.PrepareRequest(req, e.prepareAuth(auth))
+}
+
+// HttpRequest injects Free Pi credentials into the request and executes it.
+func (e *FreePiExecutor) HttpRequest(ctx context.Context, auth *shinwayauth.Auth, req *http.Request) (*http.Response, error) {
+	return e.compat.HttpRequest(ctx, e.prepareAuth(auth), req)
+}
+
+// CountTokens returns the token count for the given request.
+func (e *FreePiExecutor) CountTokens(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
+	return e.compat.CountTokens(ctx, e.prepareAuth(auth), req, opts)
+}
+
+// Refresh is a no-op for the Free Pi OAuth provider (no refresh token is issued).
+func (e *FreePiExecutor) Refresh(ctx context.Context, auth *shinwayauth.Auth) (*shinwayauth.Auth, error) {
+	return auth, nil
+}
