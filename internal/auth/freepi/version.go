@@ -171,15 +171,29 @@ func NoteRequiredVersionFromBody(body string) bool {
 	return true
 }
 
+// ensureMu single-flights version refreshes so concurrent first requests do not
+// stampede /client-version.
+var ensureMu sync.Mutex
+
 // EnsureClientVersion refreshes the version when the last check is stale.
 func EnsureClientVersion(ctx context.Context, client *http.Client) string {
 	versionMu.Lock()
 	age := time.Since(versionChecked)
 	versionMu.Unlock()
-	if versionChecked.IsZero() || age >= VersionCheckTTL {
-		if v := RefreshClientVersion(ctx, client); v != "" {
-			return v
-		}
+	if !versionChecked.IsZero() && age < VersionCheckTTL {
+		return ClientVersion()
+	}
+	ensureMu.Lock()
+	defer ensureMu.Unlock()
+	// Another caller may have refreshed while we waited for the lock.
+	versionMu.Lock()
+	age = time.Since(versionChecked)
+	versionMu.Unlock()
+	if !versionChecked.IsZero() && age < VersionCheckTTL {
+		return ClientVersion()
+	}
+	if v := RefreshClientVersion(ctx, client); v != "" {
+		return v
 	}
 	return ClientVersion()
 }
@@ -201,6 +215,9 @@ func RefreshClientVersion(ctx context.Context, client *http.Client) string {
 	}
 	resp, errDo := client.Do(req)
 	if errDo != nil {
+		versionMu.Lock()
+		versionChecked = time.Now()
+		versionMu.Unlock()
 		log.Debugf("freepi: client-version refresh failed: %v", errDo)
 		return ""
 	}
@@ -209,6 +226,9 @@ func RefreshClientVersion(ctx context.Context, client *http.Client) string {
 		log.Debugf("freepi: client-version close body: %v", errClose)
 	}
 	if errRead != nil {
+		versionMu.Lock()
+		versionChecked = time.Now()
+		versionMu.Unlock()
 		log.Debugf("freepi: client-version read body: %v", errRead)
 		return ""
 	}

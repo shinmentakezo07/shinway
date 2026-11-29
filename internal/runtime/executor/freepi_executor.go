@@ -27,7 +27,7 @@ const (
 
 var (
 	freePiMarkerRE     = regexp.MustCompile(`\n*<!-- fpgw-t-[0-9a-f]{12} -->`)
-	freePiOwnerRefusal = regexp.MustCompile(`(?i)belongs to (?:a|another) free-?pi account`)
+	freePiOwnerRefusal = regexp.MustCompile(`(?i)belongs to (?:a|another) free[- ]?pi account`)
 )
 
 // FreePiExecutor is a stateless executor for the Free Pi OAuth provider.
@@ -124,6 +124,8 @@ func injectFreePiMarker(payload []byte, sourceFormat, note string) []byte {
 	switch strings.ToLower(strings.TrimSpace(sourceFormat)) {
 	case "claude", "anthropic":
 		return injectFreePiMarkerAnthropic(payload, note)
+	case "gemini":
+		return injectFreePiMarkerGemini(payload, note)
 	default:
 		return injectFreePiMarkerOpenAI(payload, note)
 	}
@@ -204,6 +206,45 @@ func injectFreePiMarkerAnthropic(payload []byte, note string) []byte {
 		}
 	}
 	return payload
+}
+
+// injectFreePiMarkerGemini handles Gemini-shaped payloads by appending the
+// marker to systemInstruction.parts; unrecognised structures are left intact.
+func injectFreePiMarkerGemini(payload []byte, note string) []byte {
+	sys := gjson.GetBytes(payload, "systemInstruction")
+	if sys.IsObject() {
+		if text := sys.Get("parts.0.text"); text.Type == gjson.String {
+			out, err := sjson.SetRawBytes(payload, "systemInstruction.parts.0.text", []byte(jsonQuote(swapFreePiMarkerText(text.String(), note))))
+			if err == nil {
+				return out
+			}
+			return payload
+		}
+		out, err := sjson.SetRawBytes(payload, "systemInstruction.parts", []byte("["+freePiMarkerTextBlock(note)+"]"))
+		if err == nil {
+			return out
+		}
+		return payload
+	}
+	if sys.IsArray() {
+		if text := gjson.GetBytes(payload, "systemInstruction.0.parts.0.text"); text.Type == gjson.String {
+			out, err := sjson.SetRawBytes(payload, "systemInstruction.0.parts.0.text", []byte(jsonQuote(swapFreePiMarkerText(text.String(), note))))
+			if err == nil {
+				return out
+			}
+			return payload
+		}
+		out, err := sjson.SetRawBytes(payload, "systemInstruction.0.parts", []byte("["+freePiMarkerTextBlock(note)+"]"))
+		if err == nil {
+			return out
+		}
+		return payload
+	}
+	out, err := sjson.SetRawBytes(payload, "systemInstruction", []byte(`{"parts":[`+freePiMarkerTextBlock(note)+`]}`))
+	if err != nil {
+		return payload
+	}
+	return out
 }
 
 func injectFreePiMarkerOpenAI(payload []byte, note string) []byte {
