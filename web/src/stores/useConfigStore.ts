@@ -41,7 +41,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
     }
 
     // 同一时刻合并多个 /config 请求（如 StrictMode 或多个页面同时触发）
-    if (inFlightConfigRequest) {
+    if (!forceRefresh && inFlightConfigRequest) {
       return inFlightConfigRequest.promise;
     }
 

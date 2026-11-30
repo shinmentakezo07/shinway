@@ -268,6 +268,9 @@ export function OAuthPage() {
   const { showNotification } = useNotificationStore();
   const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const [states, setStates] = useState<Record<string, ProviderState>>({});
+  // Polling intervals capture this ref, not the per-render `states`, so the
+  // callbackConsumed guard reads the latest state instead of a stale snapshot.
+  const statesRef = useRef(states);
   const [pluginProviders, setPluginProviders] = useState<PluginOAuthProviderCard[]>([]);
   const [vertexState, setVertexState] = useState<VertexImportState>({
     fileName: '',
@@ -339,10 +342,14 @@ export function OAuthPage() {
   };
 
   const updateProviderState = (provider: string, next: Partial<ProviderState>) => {
-    setStates((prev) => ({
-      ...prev,
-      [provider]: { ...(prev[provider] ?? {}), ...next },
-    }));
+    setStates((prev) => {
+      const nextStates = {
+        ...prev,
+        [provider]: { ...(prev[provider] ?? {}), ...next },
+      };
+      statesRef.current = nextStates;
+      return nextStates;
+    });
   };
 
   const clearPollingTimer = (provider: string) => {
@@ -369,10 +376,12 @@ export function OAuthPage() {
   const resetProviderAttempt = (provider: string) => {
     clearProviderTimers(provider);
     setStates((prev) => {
-      return {
+      const nextStates = {
         ...prev,
         [provider]: {},
       };
+      statesRef.current = nextStates;
+      return nextStates;
     });
   };
 
@@ -402,7 +411,7 @@ export function OAuthPage() {
       try {
         // A manually submitted callback that already completed the flow must
         // not be contradicted by a late poll result for the same state.
-        if (states[provider]?.callbackConsumed) {
+        if (statesRef.current[provider]?.callbackConsumed) {
           window.clearInterval(timer);
           delete pollingTimers.current[provider];
           return;
