@@ -5,17 +5,17 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // PostgresWriter mirrors usage records into a PostgreSQL table.
 // It is intended as a durable secondary copy alongside the local SQLite store.
 type PostgresWriter struct {
-	db         *sql.DB
-	table      string
-	schema     string
-	firstFail  sync.Once
-	firstFailV bool
+	db        *sql.DB
+	table     string
+	schema    string
+	firstFail atomic.Bool
 }
 
 // TakeFirstFailure reports whether this is the first write failure observed.
@@ -24,9 +24,7 @@ func (w *PostgresWriter) TakeFirstFailure() bool {
 	if w == nil {
 		return false
 	}
-	w.firstFail.Do(func() { w.firstFailV = true })
-	defer func() { w.firstFailV = false }()
-	return w.firstFailV
+	return w.firstFail.CompareAndSwap(false, true)
 }
 
 // NewPostgresWriter creates a writer that persists records to the given
@@ -38,10 +36,7 @@ func NewPostgresWriter(db *sql.DB, schema string) (*PostgresWriter, error) {
 	w := &PostgresWriter{
 		db:     db,
 		schema: strings.TrimSpace(schema),
-		table:  "usage_records",
-	}
-	if w.schema != "" {
-		w.table = fmt.Sprintf("%s.usage_records", quotePGIdentifier(w.schema))
+		table:  postgresUsageTable(schema),
 	}
 	if err := w.ensureTable(); err != nil {
 		return nil, err
@@ -157,6 +152,27 @@ func (w *PostgresWriter) Write(ctx context.Context, r Record) error {
 // managed by the caller.
 func (w *PostgresWriter) Close() error {
 	return nil
+}
+
+// PurgeBefore removes mirrored rows older than cutoff. It returns the number
+// of deleted rows.
+func (w *PostgresWriter) PurgeBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	if w == nil || w.db == nil {
+		return 0, fmt.Errorf("postgreswriter: closed")
+	}
+	res, err := w.db.ExecContext(ctx, `DELETE FROM `+w.table+` WHERE ts < $1`, cutoff.UnixMilli())
+	if err != nil {
+		return 0, fmt.Errorf("postgreswriter: purge: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+func postgresUsageTable(schema string) string {
+	schema = strings.TrimSpace(schema)
+	if schema == "" {
+		return "usage_records"
+	}
+	return quotePGIdentifier(schema) + ".usage_records"
 }
 
 func quotePGIdentifier(id string) string {

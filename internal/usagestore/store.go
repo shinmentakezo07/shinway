@@ -35,7 +35,16 @@ var (
 	defaultStoreMu sync.RWMutex
 	defaultStore   *Store
 	defaultOpts    []OpenOption
+
+	// pendingPostgresMirrors holds mirrors requested before the store was
+	// opened; Open applies them once the store exists.
+	pendingPostgresMirrors []postgresMirrorSpec
 )
+
+type postgresMirrorSpec struct {
+	db     *sql.DB
+	schema string
+}
 
 func init() {
 	enabled.Store(true)
@@ -58,7 +67,7 @@ type OpenOption func(*Store)
 func SetDefaultOptions(opts ...OpenOption) {
 	defaultStoreMu.Lock()
 	defer defaultStoreMu.Unlock()
-	defaultOpts = opts
+	defaultOpts = append([]OpenOption(nil), opts...)
 }
 
 // WithWriter attaches an extra Writer that receives a copy of every inserted
@@ -85,39 +94,80 @@ func (s *Store) AttachWriter(w Writer) {
 // AttachPostgresMirror attaches a PostgreSQL mirror writer to the default
 // store, creating it if needed. It is idempotent per (db, schema) pair so
 // config reloads can call it repeatedly without stacking duplicate writers.
-// The store does not have to exist yet; in that case this is a no-op and the
-// mirror is attached later via SetDefaultOptions when Open runs.
+// If the store has not been opened yet, the request is remembered and applied
+// by the next Open call.
 func AttachPostgresMirror(db *sql.DB, schema string) error {
 	if db == nil {
 		return errors.New("usagestore: nil postgres db")
 	}
+	spec := postgresMirrorSpec{db: db, schema: strings.TrimSpace(schema)}
+
 	defaultStoreMu.Lock()
 	store := defaultStore
-	defaultStoreMu.Unlock()
 	if store == nil {
+		if !hasPostgresMirrorSpec(pendingPostgresMirrors, spec) {
+			pendingPostgresMirrors = append(pendingPostgresMirrors, spec)
+		}
+		defaultStoreMu.Unlock()
 		return nil
 	}
+	defaultStoreMu.Unlock()
+
+	return store.attachPostgresMirror(db, schema)
+}
+
+func hasPostgresMirrorSpec(specs []postgresMirrorSpec, target postgresMirrorSpec) bool {
+	for _, spec := range specs {
+		if spec.db == target.db && spec.schema == target.schema {
+			return true
+		}
+	}
+	return false
+}
+
+// attachPostgresMirror attaches (or reuses) a PostgreSQL mirror writer.
+func (s *Store) attachPostgresMirror(db *sql.DB, schema string) error {
+	if s == nil {
+		return errors.New("usagestore: nil store")
+	}
+	if db == nil {
+		return errors.New("usagestore: nil postgres db")
+	}
+	schema = strings.TrimSpace(schema)
+	table := postgresUsageTable(schema)
+
+	s.mu.RLock()
+	for _, writer := range s.writers {
+		if pw, ok := writer.(*PostgresWriter); ok && pw.db == db && pw.table == table {
+			s.mu.RUnlock()
+			return nil
+		}
+	}
+	s.mu.RUnlock()
+
 	w, err := NewPostgresWriter(db, schema)
 	if err != nil {
 		return err
 	}
-	store.mu.Lock()
-	for _, writer := range store.writers {
-		if pw, ok := writer.(*PostgresWriter); ok && pw.table == w.table && pw.db == w.db {
-			store.mu.Unlock()
+
+	// Re-check under the write lock in case a concurrent attach won the race.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, writer := range s.writers {
+		if pw, ok := writer.(*PostgresWriter); ok && pw.db == db && pw.table == table {
 			return nil
 		}
 	}
-	store.mu.Unlock()
-	store.AttachWriter(w)
+	s.writers = append(s.writers, w)
 	return nil
 }
 
 // Open initializes (or reuses) the default store rooted at dir. The returned
 // store must be closed by the caller; however the package keeps a reference so
 // the usage plugin can reach it from any goroutine.
-// Options are remembered so a later Open call without options still uses the
-// same backends (JSON mirror, Postgres mirror, etc.).
+// Options passed to Open are remembered so a later Open call without options
+// still uses the same backends (JSON mirror, Postgres mirror, etc.). Reopening
+// an already-open path returns the existing store unchanged.
 func Open(dir string, opts ...OpenOption) (*Store, error) {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
@@ -133,13 +183,17 @@ func Open(dir string, opts ...OpenOption) (*Store, error) {
 
 	if len(opts) == 0 {
 		opts = defaultOpts
+	} else {
+		// Remember explicitly supplied options so a later Open call without
+		// options still uses the same backends.
+		defaultOpts = append([]OpenOption(nil), opts...)
 	}
 
 	if defaultStore != nil {
-		if defaultStore.path == dbPath {
+		if defaultStore.path == dbPath && !defaultStore.closed() {
 			return defaultStore, nil
 		}
-		// path changed, close previous store
+		// path changed, or the store was closed directly
 		_ = defaultStore.Close()
 		defaultStore = nil
 	}
@@ -160,6 +214,17 @@ func Open(dir string, opts ...OpenOption) (*Store, error) {
 	// Attach any configured extra writers (JSON mirror, Postgres mirror, ...).
 	for _, opt := range opts {
 		opt(store)
+	}
+
+	// Apply PostgreSQL mirrors that were requested before the store existed.
+	if len(pendingPostgresMirrors) > 0 {
+		specs := pendingPostgresMirrors
+		pendingPostgresMirrors = nil
+		for _, spec := range specs {
+			if err := store.attachPostgresMirror(spec.db, spec.schema); err != nil {
+				log.WithError(err).Warn("usagestore: failed to attach pending PostgreSQL mirror")
+			}
+		}
 	}
 
 	defaultStore = store
@@ -194,13 +259,16 @@ type Writer interface {
 }
 
 // Store wraps a SQLite database with the schema required by the management
-// dashboard. Single-writer via MaxOpenConns(1) plus application-side mutex.
+// dashboard. SQLite itself is single-writer via MaxOpenConns(1); mu protects
+// the database handle and writer list, while writerMu serializes mirror
+// fan-out and shutdown.
 // Additional Writer backends can be attached to mirror records.
 type Store struct {
-	db      *sql.DB
-	path    string
-	writers []Writer
-	mu      sync.Mutex
+	db       *sql.DB
+	path     string
+	writers  []Writer
+	mu       sync.RWMutex
+	writerMu sync.Mutex
 }
 
 // Path returns the directory containing the SQLite database.
@@ -218,12 +286,22 @@ func (s *Store) readDB() (*sql.DB, error) {
 	if s == nil {
 		return nil, errors.New("usagestore: nil store")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	if s.db == nil {
 		return nil, errors.New("usagestore: store closed")
 	}
 	return s.db, nil
+}
+
+// closed reports whether the store's database handle has been closed.
+func (s *Store) closed() bool {
+	if s == nil {
+		return true
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.db == nil
 }
 
 // Close closes the underlying database handle and any attached mirror writers.
@@ -232,16 +310,22 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	db := s.db
+	s.db = nil
+	writers := s.writers
+	s.writers = nil
+	s.mu.Unlock()
+
+	// Wait for an in-flight mirror fan-out or purge before closing writers.
+	s.writerMu.Lock()
+	defer s.writerMu.Unlock()
 	var err error
-	if s.db != nil {
-		err = s.db.Close()
-		s.db = nil
+	if db != nil {
+		err = db.Close()
 	}
-	for _, w := range s.writers {
+	for _, w := range writers {
 		_ = w.Close()
 	}
-	s.writers = nil
 	return err
 }
 
@@ -249,8 +333,9 @@ func (s *Store) migrate() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.db.Exec(`PRAGMA user_version`); err != nil {
-		return fmt.Errorf("usagestore: pragma: %w", err)
+	var version int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		return fmt.Errorf("usagestore: read schema version: %w", err)
 	}
 
 	stmts := []string{
@@ -323,12 +408,16 @@ func (s *Store) migrate() error {
 	if closeErr != nil {
 		return fmt.Errorf("usagestore: table info: %w", closeErr)
 	}
-	for _, name := range []string{"latency_ns", "upstream_latency_ns"} {
-		if !columns[name] {
-			if _, err := s.db.Exec(`ALTER TABLE requests ADD COLUMN ` + name + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
-				return fmt.Errorf("usagestore: add %s: %w", name, err)
+	if version < schemaVersion {
+		for _, name := range []string{"latency_ns", "upstream_latency_ns"} {
+			if !columns[name] {
+				if _, err := s.db.Exec(`ALTER TABLE requests ADD COLUMN ` + name + ` INTEGER NOT NULL DEFAULT 0`); err != nil {
+					return fmt.Errorf("usagestore: add %s: %w", name, err)
+				}
 			}
 		}
+	} else if version > schemaVersion {
+		log.Warnf("usagestore: database schema version %d is newer than supported version %d", version, schemaVersion)
 	}
 	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return fmt.Errorf("usagestore: schema version: %w", err)
@@ -408,8 +497,8 @@ func (s *Store) Insert(ctx context.Context, r Record) error {
 		return errors.New("usagestore: nil store")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.db == nil {
+		s.mu.Unlock()
 		return errors.New("usagestore: store closed")
 	}
 
@@ -443,10 +532,18 @@ func (s *Store) Insert(ctx context.Context, r Record) error {
 		r.CacheReadTokens, r.CacheCreationTokens, r.TotalTokens,
 	)
 	if err != nil {
+		s.mu.Unlock()
 		return err
 	}
 
-	for _, w := range s.writers {
+	// Take the writer lock while still holding mu so Close cannot close the
+	// writers between the snapshot and the fan-out.
+	s.writerMu.Lock()
+	writers := append([]Writer(nil), s.writers...)
+	s.mu.Unlock()
+	defer s.writerMu.Unlock()
+
+	for _, w := range writers {
 		if wErr := w.Write(ctx, r); wErr != nil {
 			// Escalate the first failure of each writer to Warn so a broken
 			// mirror setup (bad DSN, full disk, schema mismatch) is visible;
@@ -545,11 +642,16 @@ type Point struct {
 }
 
 // Series aggregates requests into buckets of size bucketSeconds between from
-// and to. Buckets are aligned to UTC midnight.
+// and to. Buckets are anchored to the Unix epoch (UTC midnight).
 func (s *Store) Series(ctx context.Context, from, to time.Time, bucketSeconds int64) ([]Point, error) {
 	if bucketSeconds <= 0 {
 		bucketSeconds = 3600
 	}
+	const maxInt64 = int64(^uint64(0) >> 1)
+	if bucketSeconds > maxInt64/1000 {
+		return nil, fmt.Errorf("usagestore: bucket size %d is too large", bucketSeconds)
+	}
+	bucketSizeMs := bucketSeconds * 1000
 	db, err := s.readDB()
 	if err != nil {
 		return nil, err
@@ -567,7 +669,7 @@ func (s *Store) Series(ctx context.Context, from, to time.Time, bucketSeconds in
 			COALESCE(SUM(total_tokens),0)
 		FROM requests %s
 		GROUP BY bucket_ms
-		ORDER BY bucket_ms ASC`, bucketSeconds*1000, bucketSeconds*1000, whereSQL)
+		ORDER BY bucket_ms ASC`, bucketSizeMs, bucketSizeMs, whereSQL)
 
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -739,8 +841,16 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Record, int64, error)
 	}
 	whereSQL := "WHERE " + strings.Join(where, " AND ")
 
+	// Keep the count and the page on the same snapshot so total never
+	// disagrees with the returned rows under concurrent inserts.
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	var total int64
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests `+whereSQL, args...).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests `+whereSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
@@ -755,7 +865,7 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Record, int64, error)
 	FROM requests ` + whereSQL + ` ORDER BY ts DESC LIMIT ? OFFSET ?`
 	args = append(args, f.Limit, f.Offset)
 
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -784,25 +894,64 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Record, int64, error)
 		r.deriveTPS()
 		out = append(out, r)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
 }
 
-// PurgeOlderThan drops records older than the retention cut-off. Returns the
-// number of deleted rows.
+// PurgeOlderThan drops records older than the retention cut-off. It returns
+// the number of rows deleted from the primary SQLite store and also purges
+// mirror writers that implement PurgeBefore.
 func (s *Store) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, error) {
 	if s == nil {
 		return 0, errors.New("usagestore: nil store")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.db == nil {
+		s.mu.Unlock()
 		return 0, errors.New("usagestore: store closed")
 	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM requests WHERE ts < ?`, cutoff.UnixMilli())
 	if err != nil {
+		s.mu.Unlock()
 		return 0, err
 	}
-	return res.RowsAffected()
+	deleted, err := res.RowsAffected()
+	if err != nil {
+		s.mu.Unlock()
+		return 0, err
+	}
+
+	// Take the writer lock while still holding mu so Close cannot close the
+	// writers between the snapshot and the purge calls.
+	s.writerMu.Lock()
+	writers := append([]Writer(nil), s.writers...)
+	s.mu.Unlock()
+	defer s.writerMu.Unlock()
+
+	for _, w := range writers {
+		purger, ok := w.(interface {
+			PurgeBefore(context.Context, time.Time) (int64, error)
+		})
+		if !ok {
+			continue
+		}
+		if _, pErr := purger.PurgeBefore(ctx, cutoff); pErr != nil {
+			if fw, ok := w.(interface{ TakeFirstFailure() bool }); ok && fw.TakeFirstFailure() {
+				log.WithError(pErr).Warn("usagestore: mirror purge failed; further failures logged at debug")
+			} else {
+				log.WithError(pErr).Debug("usagestore: mirror purge failed")
+			}
+		}
+	}
+	return deleted, nil
 }
 
 func timeWindow(from, to time.Time) (string, []any) {
