@@ -1,314 +1,847 @@
-# CLI Proxy API
+<h1 align="center">shinway</h1>
 
-English | [中文](README_CN.md) | [日本語](README_JA.md)
+<p align="center">
+  <strong>One local endpoint for OpenAI, Claude, and Gemini APIs.</strong><br/>
+  Bring your own OAuth accounts or API keys, then keep using the clients and coding tools you already have.
+</p>
 
-A proxy server that provides OpenAI/Gemini/Claude/Codex/Grok compatible API interfaces for CLI.
+<p align="center">
+  <a href="https://go.dev/"><img alt="Go 1.26" src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white"></a>
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-blue.svg"></a>
+  <a href="#http-api"><img alt="OpenAI, Claude, Gemini" src="https://img.shields.io/badge/API-OpenAI%20%7C%20Claude%20%7C%20Gemini-6f42c1"></a>
+  <a href="#install-locally"><img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey"></a>
+</p>
 
-You can access the following providers locally and with multiple CLI accounts through any OpenAI (including Responses), Gemini (including Interactions), or Claude-compatible client or SDK.
-
-<table>
-<tbody>
-    <tr>
-        <th align="center" width="100">Provider</th>
-        <th align="center">Description</th>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://www.kimi.com/code/?aff=shinwayapi"><img src="./assets/logo/kimi.svg" alt="Kimi" width="28" height="28" /></a></td>
-        <td>Kimi series models (Kimi K3, Kimi K2.7 Code, etc.). <a href="https://platform.kimi.ai/docs/guide/kimi-k3-quickstart">Kimi K3</a> is Moonshot AI’s most capable model and the world’s first open 3T-class model. With 2.8 trillion parameters, native vision, and a 1-million-token context window, K3 is built for long-horizon coding, knowledge work, and reasoning. shinway supports Kimi through OAuth or compatible API interfaces. Try the <a href="https://www.kimi.com/code/?aff=shinwayapi">Kimi Code subscription</a>, or get an API key from the <a href="https://platform.kimi.ai/?aff=shinwayapi">Kimi Open Platform</a>. Thanks to Kimi for supporting shinway and the open-source community!</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://platform.openai.com/docs/guide/gpt-5.6"><img src="./assets/logo/openai.svg" alt="OpenAI" width="28" height="28" /></a></td>
-        <td>OpenAI GPT series models (GPT 5.6, GPT 5.5, etc.). GPT-5.6 sets a new quality and efficiency baseline for complex production workflows. GPT-5.6 is especially token-efficient and improves frontend aesthetics, including layout, visual hierarchy, and design judgment.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://www.anthropic.com/claude/fable"><img src="./assets/logo/claude.svg" alt="Anthropic" width="28" height="28" /></a></td>
-        <td>Anthropic Claude series models (Claude Fable, Claude Opus, Claude Sonnet, etc.). Claude Fable 5 is Anthropic's most capable widely released model, built for the most demanding reasoning and long-horizon agentic work.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://antigravity.google/"><img src="./assets/logo/antigravity.svg" alt="Antigravity" width="28" height="28" /></a></td>
-        <td>Google Gemini series models (Gemini 3.5 Flash, Gemini 3.1 Pro, etc.). Gemini 3.5 Flash provides sustained frontier-level intelligence optimized for real-world tasks at a higher speed and lower cost. Designed for the agentic era, it excels at sub-agent deployment, multi-step workflows, and long-horizon tasks at scale. This model is particularly effective for rapid agentic loops involving complex coding cycles and iterations.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://x.ai/grok"><img src="./assets/logo/xai.svg" alt="xAI" width="28" height="28" /></a></td>
-        <td>xAI Grok series models (Grok 4.5, Grok Composer 2.5 Fast, etc.). Grok 4.5 is SpaceXAI's frontier model built for coding, agentic tasks, and knowledge work. It was trained in SpaceXAI's data centers in Memphis with new datasets spanning science, engineering, and math.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://build.nvidia.com/"><img src="./web/src/assets/icons/nvidia.svg" alt="NVIDIA NIM" width="28" height="28" /></a></td>
-        <td>NVIDIA NIM hosted models (DeepSeek, MiniMax, Kimi, Inkling, and more). NVIDIA NIM speaks the OpenAI Chat Completions API but routes reasoning through a model-family-specific <code>chat_template_kwargs</code> payload rather than the standard <code>reasoning_effort</code> field. shinway maps its canonical thinking configuration onto per-model profiles and applies the necessary request rewrites (developer→system role remapping, text-content flattening, and <code>max_completion_tokens</code> → <code>max_tokens</code>). Get an API key from the <a href="https://build.nvidia.com/">NVIDIA build catalog</a>; the default base URL is <code>https://integrate.api.nvidia.com/v1</code>.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://opencode.ai/zen"><img src="./web/src/assets/icons/opencode.svg" alt="OpenCode Zen" width="28" height="28" /></a></td>
-        <td><a href="https://opencode.ai/zen">OpenCode Zen</a> curated models (GLM, DeepSeek, Kimi, MiniMax, free promo models, and more). Zen is a tested and verified OpenAI-compatible gateway from the OpenCode team served at <code>https://opencode.ai/zen/v1/chat/completions</code>. shinway treats it as a first-class OpenAI-compatible provider: multi-key round-robin, per-key base URL/prefix/proxy overrides, model aliasing, reasoning via <code>reasoning_effort</code>, and model discovery from <code>/models</code>. Get an API key from <a href="https://opencode.ai/auth">opencode.ai/auth</a>; the default base URL is <code>https://opencode.ai/zen/v1</code>. Only the chat-completions-served model families (GLM, DeepSeek, Kimi, MiniMax, free promo models) are supported — Zen's GPT/Claude/Qwen/Gemini families use different endpoint shapes and are not routed through this provider.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://www.tokenrouter.com"><img src="./web/src/assets/icons/tokenrouter.svg" alt="TokenRouter" width="28" height="28" /></a></td>
-        <td><a href="https://www.tokenrouter.com">TokenRouter</a> unified multi-model gateway (Claude, GPT, Gemini, DeepSeek, Kimi, Qwen, GLM, and more). TokenRouter is a fully OpenAI-compatible gateway served at <code>https://api.tokenrouter.com/v1/chat/completions</code>: one API key and one base URL route to 50+ upstream models whose IDs carry a provider prefix (e.g. <code>anthropic/claude-sonnet-4.6</code>, <code>deepseek/deepseek-v4-pro-0813</code>). shinway treats it as a first-class OpenAI-compatible provider: multi-key round-robin, per-key base URL/prefix/proxy overrides, model aliasing, reasoning via <code>reasoning_effort</code>, and model discovery from <code>/models</code>. Get an API key from the <a href="https://www.tokenrouter.com/console/token">TokenRouter console</a>; the default base URL is <code>https://api.tokenrouter.com/v1</code>.</td>
-    </tr>
-    <tr>
-        <td align="center"><a href="https://orcarouter.ai"><img src="./web/src/assets/icons/orcarouter.svg" alt="OrcaRouter" width="28" height="28" /></a></td>
-        <td><a href="https://orcarouter.ai">OrcaRouter</a> zero-markup multi-model gateway (OpenAI, Anthropic, Gemini, DeepSeek, Grok, Qwen, Kimi, MiniMax, and more). OrcaRouter is a fully OpenAI-compatible gateway served at <code>https://api.orcarouter.ai/v1/chat/completions</code>: one API key (keys start with <code>sk-orca-</code>) and one base URL route to upstream models whose IDs carry a provider prefix (e.g. <code>openai/gpt-4o-mini</code>, <code>anthropic/claude-sonnet-4.6</code>, <code>deepseek/deepseek-chat</code>). shinway treats it as a first-class OpenAI-compatible provider: multi-key round-robin, per-key base URL/prefix/proxy overrides, model aliasing, reasoning via <code>reasoning_effort</code>, and model discovery from <code>/models</code>. The default base URL is <code>https://api.orcarouter.ai/v1</code>.</td>
-    </tr>
-</tbody>
-</table>
-
-
-## Sponsor
-
-[![https://www.packyapi.com/register?aff=shinwayapi](./assets/packycode-en.png)](https://www.packyapi.com/register?aff=shinwayapi)
-
-Thanks to PackyCode for sponsoring this project!
-
-PackyCode is a reliable and efficient API relay service provider, offering relay services for Claude Code, Codex, Gemini, and more.
-
-PackyCode provides special discounts for our software users: register using <a href="https://www.packyapi.com/register?aff=shinwayapi">this link</a> and enter the "shinwayapi" promo code during recharge to get 10% off.
+<p align="center">
+  <a href="#quick-start"><strong>Quick start</strong></a> ·
+  <a href="#install-locally"><strong>Install</strong></a> ·
+  <a href="#configure"><strong>Configure</strong></a> ·
+  <a href="#use-it-locally"><strong>Use it</strong></a> ·
+  <a href="#configuration"><strong>Configuration</strong></a> ·
+  <a href="#further-docs"><strong>Docs</strong></a>
+</p>
 
 ---
 
-<table>
-<tbody>
-<tr>
-<td width="180"><a href="https://www.aicodemirror.ai/register?invitecode=TJNAIF"><img src="./assets/aicodemirror.png" alt="AICodeMirror" width="150"></a></td>
-<td>Thanks to AICodeMirror for sponsoring this project! AICodeMirror provides official high-stability relay services for Claude Code / Codex / Gemini, with enterprise-grade concurrency, fast invoicing, and 24/7 dedicated technical support. Claude Code / Codex / Gemini official channels at 38% / 2% / 9% of original price, with extra discounts on top-ups! AICodeMirror offers special benefits for shinway users: register via <a href="https://www.aicodemirror.ai/register?invitecode=TJNAIF">this link</a> to enjoy 20% off your first top-up, and enterprise customers can get up to 25% off!</td>
-</tr>
-<tr>
-<td width="180"><a href="https://shop.bmoplus.com/?utm_source=github"><img src="./assets/bmoplus.png" alt="BmoPlus" width="150"></a></td>
-<td>Huge thanks to BmoPlus for sponsoring this project! BmoPlus is a highly reliable AI account provider built strictly for heavy AI users and developers. They offer rock-solid, ready-to-use accounts and official top-up services for ChatGPT Plus / ChatGPT Pro (Full Warranty) / Claude Pro / Super Grok / Gemini Pro. By registering and ordering through <a href="https://shop.bmoplus.com/?utm_source=github">BmoPlus - Premium AI Accounts & Top-ups</a>, users can unlock the mind-blowing rate of <b>10% of the official GPT subscription price (90% OFF)</b>!</td>
-</tr>
-<tr>
-<td width="180"><a href="https://visioncoder.cn/"><img src="./assets/visioncoder.png" alt="VisionCoder" width="150"></a></td>
-<td>Thanks to VisionCoder for supporting this project. <a href="https://visioncoder.cn/">VisionCoder Developer Platform</a> is a reliable and efficient API relay service provider, offering access to mainstream AI models such as Claude Code, Codex, and Gemini. It helps developers and teams integrate AI capabilities more easily and improve productivity. Additionally, VisionCoder now offers retail channels for <b>Claude Max 200 and GPT Pro 200 premium accounts</b>, providing users with instant access to top-tier AI computing power and features.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://apikey.fun/register?aff=shinway"><img src="./assets/apikey.png" alt="APIKEY.FUN" width="150"></a></td>
-<td>Thanks to APIKEY.FUN for sponsoring this project! APIKEY.FUN is a professional enterprise-grade AI relay platform dedicated to providing stable, efficient, and low-cost AI model API access for enterprises and individual developers. The platform supports popular mainstream models such as Claude, OpenAI, and Gemini, with prices as low as 7% of the official price. Register through this project's <a href="https://apikey.fun/register?aff=shinway">exclusive link</a> to enjoy a special <b>permanent 5% top-up discount</b>.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://runapi.co/register?aff=FivD"><img src="./assets/runapi.png" alt="RunAPI" width="150"></a></td>
-<td>RunAPI is an efficient and stable API platform—an alternative to OpenRouter. A single API Key gives you access to 150+ leading models, including OpenAI, Claude, Gemini, DeepSeek, Grok, and more, at prices as low as 10% of the original (up to 90% off), with exceptional stability. It's seamlessly compatible with tools like Claude Code, OpenClaw, and others. RunAPI offers an exclusive perk for CPA users: <a href="https://runapi.co/register?aff=FivD">register</a> and contact an administrator to claim ¥7 in free credit.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://t.me/CyberWlD/218"><img src="./assets/cyberpay.jpg" alt="CyberPay" width="150"></a></td>
-<td>CyberPay was founded in 2021. We are committed to providing stable, efficient, and secure payment settlement solutions for AI industry merchants. Working with us helps your website platform solve Alipay and WeChat payment collection needs. We support business cooperation for selling GPT, Gemini, Claude, and Codex accounts, relay platforms, and other related services, helping merchants address payment collection challenges. <a href="https://t.me/CyberWlD/218">Contact us</a> to start your path to growth.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://console.apito.ai/agent/register/pJq9T52Fpugrhpgo"><img src="./assets/claudeapi.png" alt="ClaudeAPI" width="150"></a></td>
-<td>Thanks to <a href="https://console.apito.ai/agent/register/pJq9T52Fpugrhpgo">Claude API</a> for sponsoring this project! Claude API is an official-channel API provider focused on Claude models. Built on Anthropic official keys and AWS Bedrock official channels, it provides a stable integration experience for Claude Code and Agent applications, supports the full Claude model family, and preserves official capabilities such as Tool Use and long context. The service is not reverse-engineered and does not downgrade model capabilities, making it suitable for heavy Claude Code users, Agent engineers, and enterprise technical teams. Register through the <a href="https://console.apito.ai/agent/register/pJq9T52Fpugrhpgo">Exclusive link</a> and contact customer support to claim free test credits. Invoicing and team onboarding are also supported.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://code0.ai/agent/register/slxVMR3uVBoRgNBf"><img src="./assets/code0.png" alt="code0" width="150"></a></td>
-<td>Thanks to <a href="https://code0.ai/agent/register/slxVMR3uVBoRgNBf">Code0</a> for sponsoring this project! code0.ai is an AI coding workspace for developers and technical teams, bringing together mainstream Agent coding capabilities such as Claude Code and Codex. It supports common development scenarios including code generation, project understanding, debugging, code review, and documentation. It is suitable for independent developers, Agent engineers, open-source maintainers, and enterprise R&D teams, with invoicing and team onboarding supported. Register through the <a href="https://code0.ai/agent/register/slxVMR3uVBoRgNBf">Exclusive link</a> and contact customer support to claim free test credits and experience a more efficient AI coding workflow.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&amp;aff=DQFAMNB6CBLY"><img src="./assets/fennoai.png" alt="FennoAI" width="150"></a></td>
-<td>Thanks to <a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&amp;aff=DQFAMNB6CBLY">Fenno.ai</a> for sponsoring this project! Fenno.ai is a stable and efficient API relay service provider currently focused on Codex relay services. It is compatible with OpenAI and Anthropic protocols and can flexibly connect to mainstream coding tools such as Codex, Claude Code, and OpenCode. It can reliably support enterprise-grade demand of hundreds of billions of tokens per day, with B2B settlement and invoicing for domestic and overseas entities. Fenno.ai offers an exclusive benefit for shinway users: subscribe to the great-value Coding Plan with <b>9.9 yuan / $150 quota</b> through <a href="https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16&amp;aff=DQFAMNB6CBLY">this link</a>, and invite friends to earn up to 20% rewards.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://s.qiniu.com/7zUJri"><img src="./assets/qiniucloud.png" alt="Qiniu Cloud AI" width="150"></a></td>
-<td>Thanks to <a href="https://s.qiniu.com/7zUJri">Qiniu Cloud AI</a> for sponsoring this project! Qiniu Cloud AI is an enterprise-grade large-model MaaS platform under Qiniu Cloud (02567.HK). It provides one-stop access to 150+ mainstream global models, is compatible with protocols from major global model providers, and covers full-modal processing capabilities for text, image, audio, video, and files. It serves more than 1.69 million enterprise and developer users. Exclusive benefits: enterprise users can claim 12 million free tokens, and invite friends to earn up to tens of billions of tokens.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://cubence.com/signup?code=SHINWAYAPI&source=cpa"><img src="./assets/cubence.png" alt="Cubence" width="150"></a></td>
-<td>Thanks to Cubence for sponsoring this project! Cubence is a reliable and efficient API relay service provider, offering relay services for Claude Code, Codex, Gemini, and more. Cubence provides special discounts for our software users: register using <a href="https://cubence.com/signup?code=SHINWAYAPI&source=cpa">this link</a> and enter the "SHINWAYAPI" promo code during recharge to get 10% off.</td>
-</tr>
-<tr>
-<td width="180"><a href="https://www.fastaitoken.com/"><img src="./assets/fastaitoken.png" alt="FastAIToken" width="150"></a></td>
-<td>Thanks to <a href="https://www.fastaitoken.com/">FastAIToken</a> for sponsoring this project! FastAIToken is an AI API aggregation platform built for developers, focused on speed and stability. It supports leading AI models including OpenAI, Claude, Gemini, and more. With a 1:1 recharge ratio (¥1 = $1 in API credits), developers can access the world's top AI models at lower cost and with greater convenience. <a href="https://t.me/+stwq0MLi0PtkZTZl">Telegram Support Group</a><br/>The platform offers multiple channels to suit different needs: an ultra-low-cost 0.02× OpenAI promotional tier (limited time), OpenAI channels starting from 0.25×, 0.7× Claude with 95% fixed cache, and 1.2× Claude Max channels. It also provides a public status page displaying real-time availability, latency, and operational status for every channel, ensuring transparent and reliable service. In addition, FastAIToken offers 24/7 human technical support (no bots) for rapid response to developers' needs. For enterprise customers, dedicated SLA-backed channel pools are available with guaranteed stability, contract support, invoicing, and dedicated maintenance.</td>
-</tr>
-</tbody>
-</table>
-
-## Overview
-
-- OpenAI/Gemini/Claude/Grok compatible API endpoints for CLI models
-- OpenAI Codex support (GPT models) via OAuth login
-- Claude Code support via OAuth login
-- Grok Build support via OAuth login
-- Streaming, non-streaming, and WebSocket responses where supported
-- Function calling/tools support
-- Multimodal input support (text and images)
-- Multiple accounts with round-robin load balancing (Gemini, OpenAI, Claude, Grok)
-- Simple CLI authentication flows (Gemini, OpenAI, Claude, Grok)
-- Generative Language API Key support
-- AI Studio Build multi-account load balancing
-- Claude Code multi-account load balancing
-- OpenAI Codex multi-account load balancing
-- Grok Build multi-account load balancing
-- OpenAI-compatible upstream providers via config (e.g., OpenRouter)
-- NVIDIA NIM hosted models via config (DeepSeek, MiniMax, Kimi, Inkling, and more) with per-model-family reasoning profile mapping
-- OpenCode Zen curated models via config (GLM, DeepSeek, Kimi, MiniMax, free promo models, and more) with multi-key round-robin and reasoning support
-- TokenRouter unified multi-model gateway via config (Claude, GPT, Gemini, DeepSeek, Kimi, Qwen, GLM, and more) with multi-key round-robin and reasoning support
-- OrcaRouter zero-markup multi-model gateway via config (OpenAI, Anthropic, Gemini, DeepSeek, Grok, Qwen, Kimi, MiniMax, and more) with multi-key round-robin and reasoning support
-- Reusable Go SDK for embedding the proxy (see `docs/sdk-usage.md`)
+`shinway` is a self-hosted AI gateway. It exposes OpenAI-, Claude-, and Gemini-compatible HTTP APIs in front of CLI/OAuth accounts and API-key providers. The project was previously documented as "CLI Proxy API". It is written in Go, ships with a React management panel, and can be embedded as a Go SDK.
 
-## Getting Started
+- Module: `github.com/shinmentakezo07/shinway/v7`
+- Go version: `1.26.0`
+- Default address: `http://127.0.0.1:8317`
+- License: MIT
 
-shinway Guides: [https://help.router-for.me/](https://help.router-for.me/)
+## Quick start
 
-## Management API
+Build and run from source:
 
-see [MANAGEMENT_API.md](https://help.router-for.me/management/api)
+```bash
+git clone https://github.com/shinmentakezo07/shinway.git
+cd shinway
 
-## Usage Statistics
+cp config.example.yaml config.yaml
+# Edit config.yaml: set api-keys and remote-management.secret-key.
 
-Since v6.10.0, shinway and [CPAMC](https://github.com/shinmentakezo07/Cli-Proxy-API-Management-Center) no longer ship built-in usage statistics. If you need usage statistics, use:
+go build -o shinway ./cmd/server
+./shinway -config config.yaml
+```
 
-### [CPA Usage Keeper](https://github.com/Willxup/cpa-usage-keeper)
+Open the management panel at [http://127.0.0.1:8317/management.html](http://127.0.0.1:8317/management.html) and sign in with your management key.
 
-Standalone persistence and visualization service for shinway, with periodic data sync, SQLite storage, aggregate APIs, and a built-in dashboard for usage and statistics.
+> **Before exposing it:** replace the template `api-keys`, set a strong `remote-management.secret-key`, and keep `host: "127.0.0.1"` unless you deliberately want LAN or internet access. See [Security notes](#security-notes).
 
-### [CPA-Manager-Plus](https://github.com/seakee/CPA-Manager-Plus)
+<details>
+<summary><strong>Table of contents</strong></summary>
 
-Full shinway management center with request-level monitoring and cost estimates. CPA-Manager tracks collected requests by account, model, channel, latency, status, and token usage; estimates cost with editable model prices and one-click LiteLLM price sync; persists events in SQLite; and provides Codex account-pool operations with batch inspection, quota detection, unhealthy account discovery, cleanup suggestions, and one-click execution for day-to-day multi-account maintenance.
+- [Quick start](#quick-start)
+- [Install locally](#install-locally)
+- [Configure](#configure)
+- [Use it locally](#use-it-locally)
+- [Highlights](#highlights)
+- [Architecture](#architecture)
+- [Supported upstreams](#supported-upstreams)
+- [HTTP API](#http-api)
+- [Authentication](#authentication)
+- [Configuration](#configuration)
+- [Management API and web panel](#management-api-and-web-panel)
+- [Usage analytics](#usage-analytics)
+- [Plugins](#plugins)
+- [Terminal UI](#terminal-ui)
+- [Go SDK](#go-sdk)
+- [Storage backends](#storage-backends)
+- [Home mode](#home-mode)
+- [Files and directories](#files-and-directories)
+- [Security notes](#security-notes)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
+- [Project layout](#project-layout)
+- [Further docs](#further-docs)
+- [License](#license)
 
-## SDK Docs
+</details>
 
-- Usage: [docs/sdk-usage.md](docs/sdk-usage.md)
-- Advanced (executors & translators): [docs/sdk-advanced.md](docs/sdk-advanced.md)
-- Access: [docs/sdk-access.md](docs/sdk-access.md)
-- Watcher: [docs/sdk-watcher.md](docs/sdk-watcher.md)
-- Custom Provider Example: `examples/custom-provider`
+## Install locally
 
-## Contributing
+### Requirements
 
-Contributions are welcome! Please feel free to submit a Pull Request.
+| Requirement | Needed for |
+| --- | --- |
+| Go `1.26+` | Building the server from source |
+| Bun `1.3.14` | Rebuilding the management panel from `web/` (optional) |
+| C toolchain + CGO | Building or loading C-ABI plugins (optional) |
+| A writable directory | `config.yaml`, `auth-dir`, `logs/`, and `db/` |
 
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+The binary is self-contained apart from optional plugin shared libraries. The usage database uses CGO-free SQLite.
 
-## Who is with us?
+### Option 1: Download a release build
 
-Those projects are based on shinway:
+Download the archive for your OS and architecture from the [releases page](https://github.com/shinmentakezo07/shinway/releases), then extract it:
 
-### [vibeproxy](https://github.com/automazeio/vibeproxy)
+```bash
+tar -xzf shinway_*_linux_amd64.tar.gz
+cd shinway_*_linux_amd64
+```
 
-Native macOS menu bar app to use your Claude Code & ChatGPT subscriptions with AI coding tools - no API keys needed
+Release archives currently ship the server as `cli-proxy-api` (the former project name). Rename it for convenience:
 
-### [Subtitle Translator](https://github.com/VjayC/SRT-Subtitle-Translator-Validator)
+```bash
+mv cli-proxy-api shinway
+chmod +x shinway
+```
 
-A cross-platform desktop and web app to translate and validate SRT subtitles using your existing LLM subscriptions (Gemini, ChatGPT, Claude, etc.) via shinway - no API keys needed.
+On macOS, use the `darwin` archive for your CPU (`amd64` or `aarch64`). On Windows, extract the `.zip` and run `cli-proxy-api.exe`, or rename it to `shinway.exe`.
 
-### [CCS (Claude Code Switch)](https://github.com/kaitranntt/ccs)
+### Option 2: Build from source
 
-CLI wrapper for instant switching between multiple Claude accounts and alternative models (Gemini, Codex, Antigravity) via shinway OAuth - no API keys needed
+Install Go 1.26 or newer, then clone the repository:
 
-### [Quotio](https://github.com/nguyenphutrong/quotio)
+```bash
+git clone https://github.com/shinmentakezo07/shinway.git
+cd shinway
+```
 
-Native macOS menu bar app that unifies Claude, Gemini, OpenAI, and Antigravity subscriptions with real-time quota tracking and smart auto-failover for AI coding tools like Claude Code, OpenCode, and Droid - no API keys needed.
+Build a release-style binary with version metadata:
 
-### [ProxyPilot](https://github.com/Finesssee/ProxyPilot)
+```bash
+VERSION="$(git describe --tags --always --dirty 2>/dev/null || echo dev)"
+COMMIT="$(git rev-parse --short HEAD 2>/dev/null || echo none)"
+BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-Windows-native shinway fork with TUI, system tray, and multi-provider OAuth for AI coding tools - no API keys needed.
+CGO_ENABLED=1 go build -trimpath \
+  -ldflags "-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT} -X main.BuildDate=${BUILD_DATE}" \
+  -o shinway ./cmd/server
+```
 
-### [Claude Proxy VSCode](https://github.com/uzhao/claude-proxy-vscode)
+On Windows PowerShell:
 
-VSCode extension for quick switching between Claude Code models, featuring integrated shinway as its backend with automatic background lifecycle management.
+```powershell
+go build -trimpath -ldflags "-s -w" -o shinway.exe ./cmd/server
+.\shinway.exe -config config.yaml
+```
 
-### [ZeroLimit](https://github.com/0xtbug/zero-limit)
+Install it on your `PATH` (Linux/macOS):
 
-Windows desktop app built with Tauri + React for monitoring AI coding assistant quotas via shinway. Track usage across Gemini, Claude, OpenAI Codex, and Antigravity accounts with real-time dashboard, system tray integration, and one-click proxy control - no API keys needed.
+```bash
+sudo install -m 0755 shinway /usr/local/bin/shinway
+shinway --help
+```
 
-### [CPA-XXX Panel](https://github.com/ferretgeek/CPA-X)
+For a portable binary without plugin support, build with `CGO_ENABLED=0`. Build with `CGO_ENABLED=1` when you want to load C-ABI plugins.
 
-A lightweight web admin panel for shinway with health checks, resource monitoring, real-time logs, auto-update, request statistics and pricing display. Supports one-click installation and systemd service.
+Cross-compilation examples:
 
-### [shinway Tray](https://github.com/kitephp/shinway_Tray)
+| Target | Command |
+| --- | --- |
+| Linux x86_64 | `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o shinway ./cmd/server` |
+| Linux arm64 | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o shinway ./cmd/server` |
+| macOS Intel | `CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 go build -o shinway ./cmd/server` |
+| macOS Apple Silicon | `CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -o shinway ./cmd/server` |
+| Windows x86_64 | `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o shinway.exe ./cmd/server` |
 
-A Windows tray application implemented using PowerShell scripts, without relying on any third-party libraries. The main features include: automatic creation of shortcuts, silent running, password management, channel switching (Main / Plus), and automatic downloading and updating.
+Cross-compiling with CGO requires a matching C toolchain. Use `CGO_ENABLED=0` for the simplest portable builds.
 
-### [霖君](https://github.com/wangdabaoqq/LinJun)
+### Option 3: Run with Docker
 
-霖君 is a cross-platform desktop application for managing AI programming assistants, supporting macOS, Windows, and Linux systems. Unified management of Claude Code, Gemini, OpenAI Codex, and other AI coding tools, with local proxy for multi-account quota tracking and one-click configuration.
+```bash
+docker build -t shinway .
 
-### [shinway Dashboard](https://github.com/itsmylife44/shinwayapi-dashboard)
+docker run -d --name shinway \
+  -p 8317:8317 \
+  -e MANAGEMENT_PASSWORD=change-me \
+  -v "$PWD/config.yaml:/shinway/config.yaml" \
+  -v "$PWD/auths:/root/.cli-proxy-api" \
+  -v "$PWD/logs:/shinway/logs" \
+  -v "$PWD/db:/shinway/db" \
+  shinway
+```
 
-A modern web-based management dashboard for shinway built with Next.js, React, and PostgreSQL. Features real-time log streaming, structured configuration editing, API key management, OAuth provider integration for Claude/Gemini/Codex, usage analytics, container management, and config sync with OpenCode via companion plugin - no manual YAML editing needed.
+Or with Compose:
 
-### [All API Hub](https://github.com/qixing-jk/all-api-hub)
+```bash
+docker compose up -d --build
+```
 
-Browser extension for one-stop management of New API-compatible relay site accounts, featuring balance and usage dashboards, auto check-in, one-click key export to common apps, in-page API availability testing, and channel/model sync and redirection. It integrates with shinway through the Management API for one-click provider import and config sync.
+When running in Docker, set `host: "0.0.0.0"` in `config.yaml` so the published port can reach the server inside the container. The Dockerfile builds the Go server and compiles the React panel into a single `management.html`.
 
-### [Shadow AI](https://github.com/HEUDavid/shadow-ai)
+### Verify the installation
 
-Shadow AI is an AI assistant tool designed specifically for restricted environments. It provides a stealthy operation
-mode without windows or traces, and enables cross-device AI Q&A interaction and control via the local area network (
-LAN). Essentially, it is an automated collaboration layer of "screen/audio capture + AI inference + low-friction delivery",
-helping users to immersively use AI assistants across applications on controlled devices or in restricted environments.
+```bash
+shinway --help
+curl -fsS http://127.0.0.1:8317/healthz
+```
 
-### [ProxyPal](https://github.com/buddingnewinsights/proxypal)
+Expected health response:
 
-Cross-platform desktop app (macOS, Windows, Linux) wrapping shinway with a native GUI. Connects Claude, ChatGPT, Gemini, GitHub Copilot, and custom OpenAI-compatible endpoints with usage analytics, request monitoring, and auto-configuration for popular coding tools - no API keys needed.
+```json
+{"status":"ok"}
+```
 
-### [shinway Quota Inspector](https://github.com/AllenReder/shinway-Quota-Inspector)
+## Configure
 
-Ready-to-use cross-platform quota inspector for shinway, supporting per-account codex 5h/7d quota windows, plan-based sorting, status coloring, and multi-account summary analytics.
+### Minimal config
 
-### [shinway Pool Watch](https://github.com/murasame612/shinwayPoolWidget)
+Create `config.yaml` next to the binary, or pass an explicit path with `-config`. A safe local starting point:
 
-Native macOS SwiftUI app for monitoring ChatGPT/Codex account quotas in shinway pools. Displays account availability, Plus-base capacity, 5-hour and weekly quota bars, plan weights, and restore forecasts through the Management API.
+```yaml
+host: "127.0.0.1"          # local-only access
+port: 8317
 
-### [Panopticon](https://github.com/eltmon/panopticon-cli)
+auth-dir: "~/.cli-proxy-api"
 
-Multi-agent orchestration for AI coding assistants. Runs shinway as a local sidecar so its agents can drive GPT models through a ChatGPT subscription, pointing Claude Code at an Anthropic-compatible endpoint with no OpenAI API key required.
+api-keys:
+  - "sk-local-change-me"
 
-### [Tunnel Agent](https://github.com/Villoh/tunnel-agent)
+remote-management:
+  allow-remote: false      # keep the panel local-only
+  secret-key: "change-this-management-key"
+```
 
-Windows desktop UI that manages shinway and Perplexity WebUI Scraper from a single interface, inspired by Quotio and VibeProxy. Connect OAuth providers (Claude, Gemini, Codex, Kimi, Antigravity), custom API keys, and Perplexity session accounts, then point any coding agent at the local endpoint.
+`config.example.yaml` is the fully commented reference covering every provider, retry, routing, plugin, log, and storage option.
 
-### [Quotio Desktop](https://github.com/xiaocoss/quotio-desktop)
+### First-run checklist
 
-Cross-platform (Tauri) port of Quotio for Windows, macOS and Linux. Manages a pool of AI accounts (Codex, Claude Code, GitHub Copilot, Gemini, Antigravity, Kiro, Cursor, Trae, GLM) through shinway, with per-account 5-hour/weekly quota bars, Codex rate-limit reset credits with one-click reset, smart scheduling, usage statistics, and multi-instance Codex — no API keys needed.
+1. Replace the template `api-keys`. If any key is still `your-api-key-1`, `your-api-key-2`, or `your-api-key-3`, the server enables example-key safe mode and disables proxy endpoints until those values are changed.
+2. Set `remote-management.secret-key` or the `MANAGEMENT_PASSWORD` environment variable to enable `/v0/management` and the panel.
+3. Add at least one provider credential, either with a login command or through the management panel.
+4. Keep `host` at `127.0.0.1` until you have read the [Security notes](#security-notes).
+5. Start the server and confirm `/healthz` responds.
 
-### [Universal Chat Provider](https://github.com/maxdewald/vscode-universal-chat-provider)
+### Add credentials
 
-VS Code extension that brings your Claude, ChatGPT/Codex, Antigravity, Grok, and Kimi subscriptions into GitHub Copilot Chat as native language models — and can power your Git commit messages, chat titles, and summaries too. Runs shinway in a fully managed background lifecycle (download, verify, supervise) shared across all windows, so it's zero-setup. No API keys needed, just OAuth.
+OAuth/file-backed providers can be added from the terminal:
 
-### [CPA-Tray-Powershell](https://github.com/IQ-Director/CPA-Tray-Powershell)
+```bash
+shinway -config config.yaml -codex-login
+shinway -config config.yaml -codex-device-login
+shinway -config config.yaml -claude-login
+shinway -config config.yaml -antigravity-login
+shinway -config config.yaml -kimi-login
+shinway -config config.yaml -xai-login
+```
 
-A PowerShell-based Windows system tray launcher for shinway. It supports running in the background without a console window, opening the management page, keeping the backend running after the management window closes, and reopening the page from the tray. It also supports checking for shinway updates on startup, SHA-256 verification with rollback, one-click shinway restart and update, PID-validated process management, and safe service shutdown.
+Add `-no-browser` on a headless machine. Credentials are saved under `auth-dir`, which defaults to `~/.cli-proxy-api`.
 
-### [Grok Search MCP](https://github.com/MapleMapleCat/Grok_Search_Mcp)
+API-key providers are configured in YAML sections such as `gemini-api-key`, `claude-api-key`, `codex-api-key`, `xai-api-key`, `nvidia-api-key`, `zen-api-key`, `tokenrouter-api-key`, `orcarouter-api-key`, `openai-compatibility`, and `vertex-api-key`. You can also add and edit them in the panel.
 
-An HTTP-only Model Context Protocol server that uses a shinway deployment to provide Grok-powered real-time web search, X/Twitter search, and model discovery to MCP clients. It adds MCP transport, client API-key management, quotas, usage tracking, and a web administration panel.
+### Run it as a service (Linux)
 
-### [AIUsage](https://github.com/sylearn/AIUsage)
+```ini
+# /etc/systemd/system/shinway.service
+[Unit]
+Description=shinway AI gateway
+After=network-online.target
+Wants=network-online.target
 
-Native macOS SwiftUI dashboard for AI subscriptions and coding proxies. It manages official shinway releases end to end (download, verify, supervise, update, and roll back), unifies OAuth accounts and live models, and connects one gateway to Codex, Claude Code/Science, OpenCode, or OpenAI/Anthropic/Gemini clients, with optional LAN access.
+[Service]
+Type=simple
+WorkingDirectory=/home/yourname/shinway
+ExecStart=/usr/local/bin/shinway -config /home/yourname/shinway/config.yaml
+Restart=on-failure
+RestartSec=3
+# Environment=MANAGEMENT_PASSWORD=change-me
 
-### [Claude Dialects](https://github.com/stefandevo/claude-dialects)
+[Install]
+WantedBy=multi-user.target
+```
 
-Run multiple native-feeling Claude Code commands, each powered by a different model (Codex, GLM, Kimi, Gemini, Grok, MiniMax, DeepSeek, Cursor, Copilot, Claude). Every dialect launches the real Claude Code interface with its own isolated config, history, ports, and an embedded shinway instance linked through the Go SDK — no separate proxy install. macOS only. Learn more at [claude-dialects.cc](https://claude-dialects.cc/).
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now shinway
+sudo systemctl status shinway
+```
 
-> [!NOTE]  
-> If you developed a project based on shinway, please open a PR to add it to this list.
+## Use it locally
 
-## More choices
+All examples assume the server is running on `http://127.0.0.1:8317` with the proxy key `sk-local-change-me`. Replace the model name with one returned by `/v1/models`.
 
-Those projects are ports of shinway or inspired by it:
+### Check the model list
 
-### [9Router](https://github.com/decolua/9router)
+```bash
+curl -s http://127.0.0.1:8317/v1/models \
+  -H "Authorization: Bearer sk-local-change-me"
+```
 
-A Next.js implementation inspired by shinway, easy to install and use, built from scratch with format translation (OpenAI/Claude/Gemini/Ollama), combo system with auto-fallback, multi-account management with exponential backoff, a Next.js web dashboard, and support for CLI tools (Cursor, Claude Code, Cline, RooCode) - no API keys needed.
+### OpenAI-compatible clients
 
-### [OmniRoute](https://github.com/diegosouzapw/OmniRoute)
+```bash
+curl -s http://127.0.0.1:8317/v1/chat/completions \
+  -H "Authorization: Bearer sk-local-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gpt-5",
+    "messages": [{"role": "user", "content": "Hello"}]
+  }'
+```
 
-Never stop coding. Smart routing to FREE & low-cost AI models with automatic fallback.
+Python:
 
-OmniRoute is an AI gateway for multi-provider LLMs: an OpenAI-compatible endpoint with smart routing, load balancing, retries, and fallbacks. Add policies, rate limits, caching, and observability for reliable, cost-aware inference.
+```python
+from openai import OpenAI
 
-### [Playful Proxy API Panel (PPAP)](https://github.com/daishuge/playful-proxy-api-panel)
+client = OpenAI(
+    base_url="http://127.0.0.1:8317/v1",
+    api_key="sk-local-change-me",
+)
 
-A public shinway-compatible fork and bundled management panel. It keeps upstream-style usage while restoring built-in usage statistics, adding cache hit rate, first-byte latency, TPS tracking, and Docker-oriented self-hosted installation docs.
-
-### [Codex Switch](https://github.com/9ycrooked/CodexSwitch)
-
-This is a tool built with Tauri 2 + Vue 3 for managing multiple OpenAI Codex desktop accounts. Switch between saved ChatGPT/Codex certification profiles, check 5-hour and weekly quota usage in real time, verify token health, view active account details, and import or save auth.json files without manual copying.
-
-> [!NOTE]  
-> If you have developed a port of shinway or a project inspired by it, please open a PR to add it to this list.
+response = client.chat.completions.create(
+    model="gpt-5",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(response.choices[0].message.content)
+```
+
+Node.js:
+
+```js
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "http://127.0.0.1:8317/v1",
+  apiKey: "sk-local-change-me",
+});
+
+const response = await client.chat.completions.create({
+  model: "gpt-5",
+  messages: [{ role: "user", content: "Hello" }],
+});
+console.log(response.choices[0].message.content);
+```
+
+### Anthropic-compatible clients
+
+```bash
+curl -s http://127.0.0.1:8317/v1/messages \
+  -H "x-api-key: sk-local-change-me" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "claude-sonnet-4-5",
+    "max_tokens": 256,
+    "messages": [{"role": "user", "content": "Hello"}]
+  }'
+```
+
+Python:
+
+```python
+from anthropic import Anthropic
+
+client = Anthropic(
+    base_url="http://127.0.0.1:8317",
+    api_key="sk-local-change-me",
+)
+
+message = client.messages.create(
+    model="claude-sonnet-4-5",
+    max_tokens=256,
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(message.content)
+```
+
+### Claude Code
+
+```bash
+export ANTHROPIC_BASE_URL="http://127.0.0.1:8317"
+export ANTHROPIC_AUTH_TOKEN="sk-local-change-me"
+claude
+```
+
+### Codex CLI
+
+A typical `~/.codex/config.toml` provider entry:
+
+```toml
+model_provider = "shinway"
+model = "gpt-5"
+
+[model_providers.shinway]
+name = "shinway"
+base_url = "http://127.0.0.1:8317/v1"
+env_key = "SHINWAY_API_KEY"
+wire_api = "responses"
+```
+
+```bash
+export SHINWAY_API_KEY="sk-local-change-me"
+codex
+```
+
+### Gemini-compatible clients
+
+```bash
+curl -s "http://127.0.0.1:8317/v1beta/models/<gemini-model>:generateContent?key=sk-local-change-me" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "contents": [{"role": "user", "parts": [{"text": "Hello"}]}]
+  }'
+```
+
+The proxy accepts client credentials through `Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, `?key=`, or `?auth_token=`.
+
+## Highlights
+
+- Protocol translation between OpenAI Chat Completions/Responses, Anthropic Messages, Gemini `generateContent`/Interactions, Codex, and Antigravity request shapes.
+- OAuth login flows for Codex, Claude, Antigravity (Gemini), Kimi, xAI, FreePi, and DeepAI, with credentials persisted as JSON files in `auth-dir`.
+- API-key providers for Gemini, Claude, Codex, xAI, NVIDIA NIM, OpenCode Zen, TokenRouter, OrcaRouter, Vertex AI, and generic OpenAI-compatible endpoints.
+- Multiple credentials per provider with `round-robin`, `weighted-round-robin`, and `fill-first` routing, optional session affinity, cooldowns, and retry-on-failure.
+- Streaming (SSE) and WebSocket transports where the upstream supports them, including Codex Responses WebSocket and Codex Live/Realtime relay.
+- Model aliasing, prefixing, excluded models, per-credential headers, per-credential proxies, and payload default/override/filter rules.
+- Persistent usage analytics in SQLite (`db/usage.db`), a JSON Lines mirror, and an optional PostgreSQL mirror.
+- Management API under `/v0/management` plus a single-file React control panel at `/management.html`.
+- Dynamic plugin host for in-process shared libraries (C ABI), including custom executors, translators, auth providers, schedulers, and management routes.
+- Optional Postgres-, Git-, or S3-compatible-backed token/config storage instead of local files.
+- Embeddable Go SDK (`sdk/shinway`) with the same routing, auth, watcher, and translation layers used by the server.
+
+## Architecture
+
+```
+ CLI / SDK clients
+   │  OpenAI / Claude / Gemini / Codex protocols
+   ▼
+ ┌──────────────────────────────────────────────────────────────┐
+ │ HTTP server (Gin)                                            │
+ │  /v1, /v1beta, /openai/v1, /backend-api/codex, /healthz      │
+ │  client API-key auth → request/response translation pipeline │
+ └───────────────┬───────────────────────────┬──────────────────┘
+                 │                           │
+                 ▼                           ▼
+        Credential router              Plugin host (C ABI)
+        (round-robin / weighted /      executors, translators,
+         fill-first / affinity)        auth, schedulers, routes
+                 │
+                 ▼
+        Provider executors
+        Codex · Claude · Antigravity · Gemini · Kimi · xAI
+        NVIDIA NIM · Zen · TokenRouter · OrcaRouter
+        OpenAI-compatible · Vertex AI · FreePi · DeepAI
+                 │
+                 ▼
+        Upstream provider APIs
+
+ Side channels:
+   Management API + panel (/v0/management, /management.html)
+   Usage store (SQLite + JSONL + optional PostgreSQL)
+   Config/auth watchers for hot reload
+```
+
+Request flow:
+
+1. A client calls an OpenAI/Claude/Gemini-shaped endpoint with a proxy API key.
+2. The access manager validates the key; plugins may also participate in request authentication.
+3. The translator layer normalizes the request to the target provider's protocol.
+4. The credential router selects an available auth record or API key using the configured strategy, honoring cooldowns and model filters.
+5. The provider executor performs the upstream call and streams or returns the response.
+6. The response is translated back to the client's protocol, and usage is recorded.
+
+## Supported upstreams
+
+### OAuth / file-backed credentials
+
+| Provider | Credential type | Login |
+| --- | --- | --- |
+| OpenAI Codex (GPT models) | OAuth JSON in `auth-dir` | `-codex-login`, `-codex-device-login`, or the management panel |
+| Anthropic Claude Code | OAuth JSON in `auth-dir` | `-claude-login` or the management panel |
+| Google Antigravity (Gemini models) | OAuth JSON in `auth-dir` | `-antigravity-login` or the management panel |
+| Kimi | OAuth/token JSON in `auth-dir` | `-kimi-login` or the management panel |
+| xAI Grok | OAuth JSON in `auth-dir` | `-xai-login` or the management panel |
+| FreePi | Token JSON in `auth-dir` | Management panel OAuth flow |
+| DeepAI | Token JSON in `auth-dir` | Management panel OAuth flow |
+
+Authentication files can also be uploaded and inspected through the management API (`/v0/management/auth-files`).
+
+### API-key and compatible providers
+
+| Config section | Provider |
+| --- | --- |
+| `gemini-api-key` | Google Generative Language API |
+| `interactions-api-key` | Gemini Interactions API credentials |
+| `claude-api-key` | Anthropic-compatible Claude endpoints, including cloaking options |
+| `codex-api-key` | OpenAI Codex/Responses API keys, including WebSocket and Alpha Search |
+| `xai-api-key` | xAI Grok API |
+| `nvidia-api-key` | NVIDIA NIM hosted models |
+| `zen-api-key` | OpenCode Zen |
+| `tokenrouter-api-key` | TokenRouter |
+| `orcarouter-api-key` | OrcaRouter |
+| `openai-compatibility` | Any OpenAI Chat Completions-compatible upstream |
+| `vertex-api-key` | Vertex AI service-account/compatible credentials (also `-vertex-import`) |
+
+Each provider entry supports priorities, weights, prefixes, model aliases, excluded models, custom headers, and a per-entry proxy URL. Generic OpenAI-compatible entries additionally support multiple API-key entries and model capability hints (`image`, input/output modalities, thinking configuration).
+
+## HTTP API
+
+All model routes require a proxy API key configured in `api-keys`. The health check, root information route, OAuth callbacks, and the management panel do not.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET/HEAD | `/healthz` | Health check |
+| GET | `/` | Basic server information |
+| GET | `/v1/models` | Unified model list |
+| POST | `/v1/chat/completions` | OpenAI Chat Completions |
+| POST | `/v1/completions` | OpenAI legacy completions |
+| GET/POST | `/v1/responses` | OpenAI Responses (POST and WebSocket GET) |
+| POST | `/v1/responses/compact` | Responses compaction |
+| POST | `/v1/messages` | Anthropic Messages |
+| POST | `/v1/messages/count_tokens` | Anthropic token counting |
+| POST | `/v1/images/generations`, `/v1/images/edits` | Image generation and editing |
+| POST | `/v1/videos`, `/v1/videos/generations`, `/v1/videos/edits`, `/v1/videos/extensions` | xAI video operations |
+| GET | `/v1/videos/:request_id` | Video result retrieval |
+| POST | `/v1/alpha/search` | Codex Alpha Search |
+| POST | `/v1/live`, `/v1/realtime/calls` | Codex Live / Realtime session entry |
+| GET | `/v1/live/:call_id`, `/v1/realtime/calls/:call_id`, `/v1/realtime` | Live sideband channels |
+| POST | `/openai/v1/videos` | OpenAI-shaped video creation |
+| GET | `/openai/v1/videos/:video_id`, `/openai/v1/videos/:video_id/content` | Video result and content |
+| GET/POST | `/backend-api/codex/responses` | Codex CLI direct aliases |
+| POST | `/backend-api/codex/responses/compact`, `/backend-api/codex/alpha/search` | Codex direct aliases |
+| GET | `/v1beta/models` | Gemini model list |
+| POST | `/v1beta/interactions` | Gemini Interactions |
+| GET/POST | `/v1beta/models/*action` | Gemini `generateContent`, `streamGenerateContent`, etc. |
+| GET | `/anthropic/callback`, `/codex/callback`, `/antigravity/callback` | OAuth redirect receivers |
+| GET | `/management.html` | Bundled management control panel |
+
+OAuth login commands may open provider-specific callback ports: Codex `1455`, Claude `54545`, and Antigravity `51121`. Use `-oauth-callback-port` to override the callback port where supported.
+
+## Authentication
+
+There are two independent keys:
+
+- **Proxy API keys** (`api-keys`): presented by clients to `/v1`, `/v1beta`, etc.
+- **Management key** (`remote-management.secret-key` or `MANAGEMENT_PASSWORD`): presented by the panel or management clients to `/v0/management`.
+
+The management key is not an API key for model traffic. A plaintext management key in YAML is hashed on startup. Management routes return `404` when no secret is configured. Non-localhost management access also requires `remote-management.allow-remote: true`.
+
+### Login commands
+
+```bash
+shinway -config config.yaml -codex-login
+shinway -config config.yaml -codex-device-login
+shinway -config config.yaml -claude-login
+shinway -config config.yaml -antigravity-login
+shinway -config config.yaml -kimi-login
+shinway -config config.yaml -xai-login
+shinway -config config.yaml -vertex-import /path/to/service-account.json
+```
+
+Add `-no-browser` on headless machines. OAuth credentials are written to `auth-dir`, which defaults to `~/.cli-proxy-api` and is configurable with `auth-dir`.
+
+## Configuration
+
+The server reads `config.yaml` from the working directory by default. Override it with `-config /path/to/config.yaml`. The main sections are:
+
+| Section | Purpose |
+| --- | --- |
+| `host`, `port`, `tls` | Listener address and optional HTTPS certificate/key |
+| `api-keys` | Client keys accepted by the proxy |
+| `auth-dir` | Where OAuth/file credentials are stored |
+| `remote-management` | Management key, remote access, panel behavior |
+| `plugins` | Dynamic plugin loading, store sources, per-plugin config |
+| `debug`, `pprof` | Debug logging and optional pprof server |
+| `commercial-mode` | Disables high-overhead request logging/middleware |
+| `logging-to-file`, `logs-max-total-size-mb`, `error-logs-max-files` | Log destination and rotation |
+| `usage-statistics-enabled`, `redis-usage-queue-retention-seconds` | In-memory usage aggregation and queue retention |
+| `proxy-url` | Global upstream proxy (`http`, `https`, `socks5`) |
+| `request-retry`, `max-retry-credentials`, `max-retry-interval` | Retry behavior |
+| `disable-cooling`, `save-cooldown-status`, `transient-error-cooldown-seconds` | Cooldown behavior |
+| `quota-exceeded` | Project/model fallback after quota errors |
+| `routing` | Credential strategy and session affinity |
+| `gemini-api-key`, `claude-api-key`, `codex-api-key`, `xai-api-key`, `nvidia-api-key`, `zen-api-key`, `tokenrouter-api-key`, `orcarouter-api-key` | Provider API keys |
+| `openai-compatibility`, `vertex-api-key`, `interactions-api-key` | Compatible and Vertex providers |
+| `oauth-excluded-models`, `oauth-model-alias` | Model filtering and aliasing for OAuth credentials |
+| `payload` | Default/override/filter rules applied to upstream JSON payloads |
+| `codex`, `xai`, `nvidia` | Provider-wide behavior switches |
+| `nonstream-keepalive-interval`, `streaming` | Keep-alives for long-running responses |
+
+### Routing
+
+```yaml
+routing:
+  strategy: "round-robin"        # round-robin | weighted-round-robin | fill-first
+  session-affinity: false
+  session-affinity-ttl: "1h"
+```
+
+- `round-robin` cycles through matching credentials.
+- `weighted-round-robin` uses each credential's `weight` (default `1`, maximum `1,000,000`).
+- `fill-first` keeps using the first available credential.
+- `session-affinity` binds a session to a credential until it becomes unavailable or the TTL expires.
+
+`priority` on provider entries controls preference before the strategy is applied.
+
+### Retries and cooldowns
+
+Failed requests can be retried across credentials. The default retry codes are `403`, `408`, `500`, `502`, `503`, and `504`. Cooldowns remove failing credentials from selection for a period, and `transient-error-cooldown-seconds` controls transient-error handling (`0` keeps the 60-second legacy default, `-1` disables transient cooldowns).
+
+### Payload rules
+
+`payload` applies gjson/sjson path rules to matching models:
+
+- `default` / `default-raw`: set a value only when missing.
+- `override` / `override-raw`: always set a value.
+- `filter`: remove paths.
+
+Rules can match model name patterns, translator protocol, source protocol, headers, and payload conditions. This is useful for injecting reasoning settings or stripping unsupported fields per provider.
+
+## Management API and web panel
+
+The management API is mounted under `/v0/management`. It is enabled when a management secret is configured, either in YAML or via `MANAGEMENT_PASSWORD`. Route families include:
+
+| Area | Endpoints |
+| --- | --- |
+| Configuration | `GET/PUT /config`, `GET/PUT /config.yaml`, `/latest-version` |
+| API keys | `/api-keys`, `/api-key-usage` |
+| Provider credentials | `/gemini-api-key`, `/claude-api-key`, `/codex-api-key`, `/xai-api-key`, `/nvidia-api-key`, `/zen-api-key`, `/tokenrouter-api-key`, `/orcarouter-api-key`, `/openai-compatibility`, `/vertex-api-key`, `/interactions-api-key` |
+| OAuth credentials | `/auth-files`, `/auth-files/models`, `/oauth-model-alias`, `/oauth-excluded-models`, provider `*-auth-url` endpoints |
+| Usage | `/usage-stats`, `/usage-records`, `/usage-queue` |
+| Logs | `/logs`, `/request-log`, `/request-error-logs` |
+| Runtime settings | `/debug`, `/logging-to-file`, `/proxy-url`, `/routing/strategy`, `/request-retry`, `/ws-auth` |
+| Plugins | `/plugins`, `/plugin-store`, `/plugins/:id/config` |
+| OAuth callbacks | `/oauth-callback` |
+
+Authentication:
+
+```bash
+curl http://127.0.0.1:8317/v0/management/config \
+  -H "Authorization: Bearer YOUR_MANAGEMENT_KEY"
+```
+
+The web panel is served at `/management.html`. By default the server looks for a local `web/` source tree and builds it, falls back to `MANAGEMENT_STATIC_PATH`, then downloads a release asset from `remote-management.panel-github-repository`. The panel covers dashboard, providers, auth files, OAuth, quota, usage, plugins, config, logs, and system pages.
+
+## Usage analytics
+
+Every upstream request is recorded by the usage store, independently of `usage-statistics-enabled` (that flag controls only in-memory aggregation and the management usage queue). Data is written to:
+
+- `db/usage.db`: SQLite database in WAL mode (CGO-free `modernc.org/sqlite`).
+- `db/usage.jsonl`: JSON Lines mirror.
+- Optional PostgreSQL `usage_records` table when `PGSTORE_DSN` is set.
+
+Each record includes provider, model, alias, endpoint, proxy API key, auth file, input/output/reasoning/cache tokens, latency, TPS, and time to first byte. Retention is unlimited by default; purge old rows with:
+
+```bash
+curl -X DELETE "http://127.0.0.1:8317/v0/management/usage-records?before=<unix-ms>" \
+  -H "Authorization: Bearer YOUR_MANAGEMENT_KEY"
+```
+
+The database location is based on the server's working directory, not `auth-dir`. Keep the working directory or mounted `db/` volume stable to preserve history.
+
+## Plugins
+
+The plugin host loads trusted in-process shared libraries that implement the C ABI and JSON method protocol. Go examples are built with:
+
+```bash
+go build -buildmode=c-shared -o plugin.so ./path/to/plugin
+```
+
+Enable plugins in `config.yaml`:
+
+```yaml
+plugins:
+  enabled: true
+  dir: "plugins"
+  store-sources:
+    - "https://example.com/shinway-plugins/registry.json"
+  configs:
+    my-plugin:
+      enabled: true
+      priority: 1
+      # plugin-specific fields are preserved verbatim
+```
+
+Plugin capabilities include provider executors, input/output translators, request/response normalizers, thinking appliers, auth providers, frontend auth, model routers, schedulers, request interceptors and lifecycle hooks, usage observers, command-line flags, management API routes, resources, and host callbacks. Native built-in flags and routes take precedence over plugin-provided ones.
+
+The built-in plugin store is always available; `store-sources` adds third-party registries, and `store-auth` configures registry/artifact authentication from environment variables. See `examples/plugin/` for Go, C, and Rust examples of each capability.
+
+## Terminal UI
+
+```bash
+# Management client against an already-running server
+shinway -config config.yaml -tui
+
+# Embedded local server plus TUI in one process
+shinway -config config.yaml -tui -standalone
+```
+
+The TUI provides dashboard, auth, config, keys, logs, and OAuth tabs. In standalone mode the server binds the configured port and generates an ephemeral management password for the TUI connection.
+
+## Go SDK
+
+The `sdk/shinway` package embeds the proxy as a library, reusing the same config, auth, watcher, translation, and executor layers.
+
+```go
+import (
+    "context"
+
+    "github.com/shinmentakezo07/shinway/v7/sdk/config"
+    "github.com/shinmentakezo07/shinway/v7/sdk/shinway"
+)
+
+cfg, err := config.LoadConfig("config.yaml")
+if err != nil {
+    panic(err)
+}
+
+svc, err := shinway.NewBuilder().
+    WithConfig(cfg).
+    WithConfigPath("config.yaml").
+    Build()
+if err != nil {
+    panic(err)
+}
+
+if err := svc.Run(context.Background()); err != nil {
+    panic(err)
+}
+```
+
+Server options allow custom middleware, routes, engine configuration, and request loggers. See [docs/sdk-usage.md](docs/sdk-usage.md), [docs/sdk-advanced.md](docs/sdk-advanced.md), [docs/sdk-access.md](docs/sdk-access.md), and [docs/sdk-watcher.md](docs/sdk-watcher.md).
+
+## Storage backends
+
+By default, config and credentials are local files. The following environment variables switch to a shared backend:
+
+| Backend | Environment variables |
+| --- | --- |
+| PostgreSQL | `PGSTORE_DSN`, `PGSTORE_SCHEMA` (optional), `PGSTORE_LOCAL_PATH` (optional spool) |
+| Git repository | `GITSTORE_GIT_URL`, `GITSTORE_GIT_USERNAME`, `GITSTORE_GIT_TOKEN`, `GITSTORE_GIT_BRANCH`, `GITSTORE_LOCAL_PATH` |
+| S3-compatible object store | `OBJECTSTORE_ENDPOINT`, `OBJECTSTORE_ACCESS_KEY`, `OBJECTSTORE_SECRET_KEY`, `OBJECTSTORE_BUCKET`, `OBJECTSTORE_LOCAL_PATH` |
+
+Postgres takes precedence over object storage, which takes precedence over Git. These backends persist `config.yaml`, auth files, and (for Postgres) the optional usage mirror. Local management panel and logs still use the working directory.
+
+## Home mode
+
+Home mode connects the edge server to a control plane instead of loading local config:
+
+```bash
+shinway -home-jwt "$HOME_JWT"
+```
+
+The JWT bootstraps mTLS credentials and fetches configuration and plugin state. In Home mode, local Postgres/Git/object stores and the local management API are disabled (`/v0/management` returns `404`). Use `-home-disable-cluster-discovery` to keep using the JWT's configured address instead of CLUSTER NODES discovery.
+
+## Files and directories
+
+| Path | Contents |
+| --- | --- |
+| `config.yaml` | Active configuration (override with `-config`) |
+| `<auth-dir>/` | OAuth and token JSON files; default `~/.cli-proxy-api` |
+| `db/usage.db`, `db/usage.jsonl` | Usage analytics and mirror |
+| `logs/` | Application and request logs when file logging is enabled |
+| `plugins/` | Dynamic plugin shared libraries |
+| `static/management.html` | Built panel path in the Docker image |
+| `web/` | React/TypeScript panel source; `web/dist/index.html` after a build |
+| `pgstore/`, `gitstore/`, `objectstore/` | Local workspaces when the corresponding backend is enabled |
+
+## Security notes
+
+- Bind to `127.0.0.1` for local-only use. Set `host: "0.0.0.0"` only when you intend to expose the service.
+- Use long, random values for both `api-keys` and `remote-management.secret-key`. They protect different surfaces.
+- Keep `remote-management.allow-remote: false` unless you need remote panel access.
+- Terminate TLS at the proxy or a reverse proxy before sending credentials over an untrusted network.
+- Treat plugin shared libraries as trusted code. A plugin runs inside the server process.
+- Auth files and `config.yaml` contain credentials. Restrict filesystem permissions and do not commit them.
+
+## Troubleshooting
+
+| Symptom | Likely cause and fix |
+| --- | --- |
+| `/v0/management` returns `404` | No management secret is configured. Set `remote-management.secret-key` or `MANAGEMENT_PASSWORD`. |
+| Model requests return `401` | The client key does not match any entry in `api-keys`. |
+| Model requests are disabled at startup | Template keys `your-api-key-1/2/3` are still configured. Replace them. |
+| `no available auth` or empty model list | No provider credentials are loaded. Add an API key or run an OAuth login. |
+| `address already in use` | Another process uses port `8317`. Change `port` or stop the other process. |
+| Management panel is missing | Build `web/` or set `MANAGEMENT_STATIC_PATH` to a built `management.html`. |
+| Usage history disappeared | The server ran from a different working directory. Mount or run from a stable `db/` directory. |
+| Plugin fails to load | The binary was built with `CGO_ENABLED=0`, or the plugin targets a different OS/architecture. |
+
+For request-level detail, enable `debug: true`, check the logs page in the panel, or read `logs/` when `logging-to-file` is enabled.
+
+## Development
+
+```bash
+# Build the server
+go build -o shinway ./cmd/server
+
+# Run all Go tests
+go test ./...
+
+# Start with a specific config
+./shinway -config config.yaml
+
+# Management panel
+cd web
+bun install --frozen-lockfile
+bun run dev      # Vite dev server
+bun run verify   # tests + lint + type-check + production build
+```
+
+Useful flags:
+
+| Flag | Purpose |
+| --- | --- |
+| `-config` | Configuration file path |
+| `-password` | Local management password for embedded/TUI use |
+| `-tui`, `-standalone` | Terminal UI modes |
+| `-local-model` | Use embedded model catalogs and skip remote catalog updates |
+| `-codex-login`, `-codex-device-login` | Codex OAuth flows |
+| `-claude-login`, `-antigravity-login`, `-kimi-login`, `-xai-login` | Other OAuth flows |
+| `-no-browser`, `-oauth-callback-port` | Headless and callback-port controls |
+| `-vertex-import`, `-vertex-import-prefix` | Import Vertex service-account credentials |
+| `-home-jwt`, `-home-disable-cluster-discovery` | Home/control-plane mode |
+
+CI builds `./cmd/server`; the release workflow builds cross-platform binaries, and the Docker workflow publishes multi-architecture images.
+
+## Project layout
+
+| Path | Role |
+| --- | --- |
+| `cmd/server` | Main binary: flags, config loading, store selection, login commands, TUI/server startup |
+| `cmd/fetch_*`, `cmd/validate_codex_models` | Model catalog maintenance tools |
+| `internal/api` | Gin server, routing, middleware, protocol multiplexer, management routes |
+| `internal/api/handlers/management` | Management API implementation |
+| `internal/auth` | Provider OAuth/login implementations |
+| `internal/client` | Provider-specific clients (Claude, Codex, Codex Live) |
+| `internal/config` | Config types, parsing, validation, normalization, defaults |
+| `internal/registry` | Model catalog registry and remote updaters |
+| `internal/runtime/executor` | Provider executors and execution helpers |
+| `internal/translator` | Protocol translation between OpenAI, Claude, Gemini, Codex, Antigravity, Interactions |
+| `internal/pluginhost` | Dynamic plugin loading, ABI adapters, routing, management dispatch |
+| `internal/usagestore` | SQLite usage store and JSONL/Postgres mirrors |
+| `internal/home` | Home control-plane client and mTLS |
+| `internal/tui` | Terminal management UI |
+| `internal/store` | Postgres, Git, and object-store token backends |
+| `sdk/shinway` | Embeddable service builder and lifecycle |
+| `sdk/api`, `sdk/auth`, `sdk/access`, `sdk/translator`, `sdk/pluginapi` | Public SDK surfaces |
+| `web/` | React + TypeScript management panel |
+| `examples/` | SDK and plugin examples |
+| `docs/` | SDK reference documentation |
+| `test/` | Cross-cutting integration and translation tests |
+
+## Further docs
+
+- [SDK usage](docs/sdk-usage.md)
+- [SDK advanced: executors and translators](docs/sdk-advanced.md)
+- [SDK access providers](docs/sdk-access.md)
+- [SDK watcher](docs/sdk-watcher.md)
+- [Plugin examples](examples/plugin/README.md)
+- [Example configuration](config.example.yaml)
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+MIT. See [LICENSE](LICENSE).
