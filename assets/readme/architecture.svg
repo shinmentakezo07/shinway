@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" fill="none" role="img" aria-label="shinway architecture: clients connect to the gateway, which routes to OAuth accounts and API-key providers">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1200" y2="680" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B1020"/>
+      <stop offset="1" stop-color="#111A35"/>
+    </linearGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M40 0H0V40" stroke="#FFFFFF" stroke-opacity="0.03"/>
+    </pattern>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(600 340) rotate(90) scale(520 380)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7C5CFF" stop-opacity="0.13"/>
+      <stop offset="1" stop-color="#7C5CFF" stop-opacity="0"/>
+    </radialGradient>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#7C5CFF"/>
+    </marker>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10Z" fill="#22D3EE"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="680" rx="24" fill="url(#bg)"/>
+  <rect width="1200" height="680" rx="24" fill="url(#grid)"/>
+  <rect width="1200" height="680" rx="24" fill="url(#glow)"/>
+  <rect x="1" y="1" width="1198" height="678" rx="23" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+  <text x="178" y="58" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" letter-spacing="2" text-anchor="middle">CLIENTS</text>
+  <text x="590" y="58" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" letter-spacing="2" text-anchor="middle">SHINWAY GATEWAY</text>
+  <text x="1026" y="58" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="12" font-weight="700" letter-spacing="2" text-anchor="middle">UPSTREAMS</text>
+
+  <!-- Clients -->
+  <rect x="48" y="96" width="260" height="390" rx="18" fill="#101831" stroke="#263356"/>
+  <text x="72" y="132" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Clients &amp; SDKs</text>
+  <text x="72" y="154" fill="#7D89AA" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">HTTP · SSE · WebSocket</text>
+
+  <rect x="72" y="180" width="212" height="38" rx="12" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <circle cx="90" cy="199" r="3.5" fill="#34D399"/>
+  <text x="102" y="204" fill="#DCE3F4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">OpenAI SDK</text>
+
+  <rect x="72" y="230" width="212" height="38" rx="12" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <circle cx="90" cy="249" r="3.5" fill="#FBBF24"/>
+  <text x="102" y="254" fill="#DCE3F4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">Anthropic SDK</text>
+
+  <rect x="72" y="280" width="212" height="38" rx="12" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <circle cx="90" cy="299" r="3.5" fill="#22D3EE"/>
+  <text x="102" y="304" fill="#DCE3F4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">Gemini SDK</text>
+
+  <rect x="72" y="330" width="212" height="38" rx="12" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <circle cx="90" cy="349" r="3.5" fill="#C4B5FD"/>
+  <text x="102" y="354" fill="#DCE3F4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">Claude Code</text>
+
+  <rect x="72" y="380" width="212" height="38" rx="12" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <circle cx="90" cy="399" r="3.5" fill="#7C5CFF"/>
+  <text x="102" y="404" fill="#DCE3F4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">Codex CLI</text>
+
+  <rect x="72" y="430" width="212" height="38" rx="12" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <circle cx="90" cy="449" r="3.5" fill="#8B97B8"/>
+  <text x="102" y="454" fill="#DCE3F4" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13">Any compatible app</text>
+
+  <!-- Gateway -->
+  <rect x="340" y="78" width="500" height="430" rx="22" fill="#101831" stroke="#3B4A75"/>
+  <rect x="340" y="78" width="500" height="6" rx="3" fill="#7C5CFF"/>
+  <text x="368" y="118" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="700">shinway gateway</text>
+  <text x="368" y="142" fill="#8B97B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">client auth → translation → routing → upstream</text>
+
+  <rect x="368" y="168" width="208" height="118" rx="14" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <rect x="368" y="168" width="208" height="3" rx="1.5" fill="#34D399"/>
+  <text x="386" y="196" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Auth &amp; API keys</text>
+  <text x="386" y="220" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">client keys, OAuth files,</text>
+  <text x="386" y="238" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">plugins and access rules</text>
+
+  <rect x="600" y="168" width="208" height="118" rx="14" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <rect x="600" y="168" width="208" height="3" rx="1.5" fill="#7C5CFF"/>
+  <text x="618" y="196" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Router &amp; cooldowns</text>
+  <text x="618" y="220" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">priority, weights, affinity,</text>
+  <text x="618" y="238" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">retries and failover</text>
+
+  <rect x="368" y="302" width="208" height="118" rx="14" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <rect x="368" y="302" width="208" height="3" rx="1.5" fill="#22D3EE"/>
+  <text x="386" y="330" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Translators</text>
+  <text x="386" y="354" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">OpenAI · Claude · Gemini</text>
+  <text x="386" y="372" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Codex · Antigravity · streaming</text>
+
+  <rect x="600" y="302" width="208" height="118" rx="14" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <rect x="600" y="302" width="208" height="3" rx="1.5" fill="#FBBF24"/>
+  <text x="618" y="330" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="14" font-weight="600">Plugin host</text>
+  <text x="618" y="354" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">executors, translators,</text>
+  <text x="618" y="372" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">auth, schedulers and routes</text>
+
+  <rect x="368" y="444" width="440" height="38" rx="12" fill="#7C5CFF" fill-opacity="0.08" stroke="#7C5CFF" stroke-opacity="0.25"/>
+  <text x="588" y="468" fill="#C4B5FD" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" text-anchor="middle">127.0.0.1:8317 · one local endpoint</text>
+
+  <!-- Upstreams -->
+  <rect x="900" y="96" width="252" height="390" rx="18" fill="#101831" stroke="#263356"/>
+  <text x="924" y="132" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="16" font-weight="700">Upstreams</text>
+
+  <rect x="924" y="158" width="204" height="136" rx="14" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <text x="944" y="186" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600">OAuth accounts</text>
+  <text x="944" y="210" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Codex · Claude</text>
+  <text x="944" y="228" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Gemini · Antigravity</text>
+  <text x="944" y="246" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Kimi · xAI · FreePi</text>
+  <text x="944" y="270" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">DeepAI</text>
+
+  <rect x="924" y="310" width="204" height="152" rx="14" fill="#0D152C" stroke="#FFFFFF" stroke-opacity="0.08"/>
+  <text x="944" y="338" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600">API-key providers</text>
+  <text x="944" y="362" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Gemini · Claude · Codex</text>
+  <text x="944" y="380" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">xAI · NVIDIA NIM</text>
+  <text x="944" y="398" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Zen · TokenRouter</text>
+  <text x="944" y="416" fill="#8B97B8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">OrcaRouter · compatible</text>
+  <text x="944" y="440" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="11">Vertex AI</text>
+
+  <!-- Arrows -->
+  <path d="M308 300H332" stroke="#7C5CFF" stroke-width="2" marker-end="url(#arrowPurple)"/>
+  <path d="M840 300H892" stroke="#22D3EE" stroke-width="2" marker-end="url(#arrowCyan)"/>
+  <text x="320" y="286" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" text-anchor="middle">requests</text>
+  <text x="866" y="286" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10" text-anchor="middle">upstream</text>
+
+  <!-- Side channels -->
+  <path d="M590 508V532H218V548" stroke="#3B4A75" stroke-dasharray="4 6"/>
+  <path d="M590 508V532H600V548" stroke="#3B4A75" stroke-dasharray="4 6"/>
+  <path d="M590 508V532H982V548" stroke="#3B4A75" stroke-dasharray="4 6"/>
+
+  <rect x="48" y="550" width="340" height="88" rx="16" fill="#101831" stroke="#263356"/>
+  <text x="72" y="580" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600">Management API &amp; panel</text>
+  <text x="72" y="604" fill="#8B97B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">/v0/management · /management.html</text>
+  <text x="72" y="622" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5">providers, keys, logs, config</text>
+
+  <rect x="430" y="550" width="340" height="88" rx="16" fill="#101831" stroke="#263356"/>
+  <text x="454" y="580" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600">Usage analytics</text>
+  <text x="454" y="604" fill="#8B97B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">SQLite · JSONL · PostgreSQL mirror</text>
+  <text x="454" y="622" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5">tokens, latency, TPS and TTFT</text>
+
+  <rect x="812" y="550" width="340" height="88" rx="16" fill="#101831" stroke="#263356"/>
+  <text x="836" y="580" fill="#E8EDF8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="13" font-weight="600">Config &amp; auth watchers</text>
+  <text x="836" y="604" fill="#8B97B8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10.5">hot reload · no restart</text>
+  <text x="836" y="622" fill="#7D89AA" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="10.5">postgres · git · object store</text>
+</svg>
