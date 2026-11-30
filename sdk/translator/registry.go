@@ -40,7 +40,9 @@ func (r *Registry) Register(from, to Format, request RequestTransform, response 
 	if _, ok := r.responses[from]; !ok {
 		r.responses[from] = make(map[Format]ResponseTransform)
 	}
-	r.responses[from][to] = response
+	if hasAnyResponseTransform(response) {
+		r.responses[from][to] = response
+	}
 }
 
 // SetPluginHooks stores translator plugin hooks for this registry.

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	internallogging "github.com/shinmentakezo07/shinway/v7/internal/logging"
 	coreusage "github.com/shinmentakezo07/shinway/v7/sdk/shinway/usage"
@@ -208,6 +209,21 @@ func (s *Store) Path() string {
 		return ""
 	}
 	return filepath.Dir(s.path)
+}
+
+// readDB returns the database handle while the store is open. Reads must not
+// dereference s.db directly: Close nils it under the mutex, and a concurrent
+// management-API query during shutdown would otherwise panic.
+func (s *Store) readDB() (*sql.DB, error) {
+	if s == nil {
+		return nil, errors.New("usagestore: nil store")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil {
+		return nil, errors.New("usagestore: store closed")
+	}
+	return s.db, nil
 }
 
 // Close closes the underlying database handle and any attached mirror writers.
@@ -449,7 +465,12 @@ func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max]
+	cut := max
+	// Never split a multi-byte UTF-8 sequence: invalid bytes would be stored.
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // Summary aggregates totals across an optional time window.
@@ -475,12 +496,13 @@ type Summary struct {
 // Summary computes aggregate counters over [from, to). Zero times mean "all".
 func (s *Store) Summary(ctx context.Context, from, to time.Time) (Summary, error) {
 	out := Summary{From: from, To: to}
-	if s == nil {
-		return out, errors.New("usagestore: nil store")
+	db, err := s.readDB()
+	if err != nil {
+		return out, err
 	}
 	whereSQL, args := timeWindow(from, to)
 
-	row := s.db.QueryRowContext(ctx, `
+	row := db.QueryRowContext(ctx, `
 		SELECT
 			COUNT(*) AS total,
 			COALESCE(SUM(failed), 0) AS failed,
@@ -497,7 +519,7 @@ func (s *Store) Summary(ctx context.Context, from, to time.Time) (Summary, error
 			COUNT(DISTINCT NULLIF(api_key, '')),
 			COUNT(DISTINCT NULLIF(auth_id, ''))
 		FROM requests `+whereSQL, args...)
-	err := row.Scan(
+	err = row.Scan(
 		&out.TotalRequests, &out.FailedRequests,
 		&out.TotalInput, &out.TotalOutput, &out.TotalReasoning, &out.TotalCached, &out.TotalTokens,
 		&out.AvgLatencyMs, &out.AvgTTFtMs, &out.AvgTPS,
@@ -528,8 +550,9 @@ func (s *Store) Series(ctx context.Context, from, to time.Time, bucketSeconds in
 	if bucketSeconds <= 0 {
 		bucketSeconds = 3600
 	}
-	if s == nil {
-		return nil, errors.New("usagestore: nil store")
+	db, err := s.readDB()
+	if err != nil {
+		return nil, err
 	}
 	whereSQL, args := timeWindow(from, to)
 	query := fmt.Sprintf(`
@@ -546,7 +569,7 @@ func (s *Store) Series(ctx context.Context, from, to time.Time, bucketSeconds in
 		GROUP BY bucket_ms
 		ORDER BY bucket_ms ASC`, bucketSeconds*1000, bucketSeconds*1000, whereSQL)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -587,6 +610,11 @@ func (s *Store) ByDimension(ctx context.Context, from, to time.Time, dimension s
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
+
+	db, dbErr := s.readDB()
+	if dbErr != nil {
+		return nil, dbErr
+	}
 	whereSQL, args := timeWindow(from, to)
 	if whereSQL == "" {
 		whereSQL = "WHERE 1=1"
@@ -607,7 +635,7 @@ func (s *Store) ByDimension(ctx context.Context, from, to time.Time, dimension s
 		ORDER BY total_tokens DESC, requests DESC
 		LIMIT %d`, col, whereSQL, limit)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -664,8 +692,9 @@ type ListFilter struct {
 // List returns matching records ordered by newest first along with the total
 // count for pagination.
 func (s *Store) List(ctx context.Context, f ListFilter) ([]Record, int64, error) {
-	if s == nil {
-		return nil, 0, errors.New("usagestore: nil store")
+	db, err := s.readDB()
+	if err != nil {
+		return nil, 0, err
 	}
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 100
@@ -711,7 +740,7 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Record, int64, error)
 	whereSQL := "WHERE " + strings.Join(where, " AND ")
 
 	var total int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests `+whereSQL, args...).Scan(&total); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM requests `+whereSQL, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 
@@ -726,7 +755,7 @@ func (s *Store) List(ctx context.Context, f ListFilter) ([]Record, int64, error)
 	FROM requests ` + whereSQL + ` ORDER BY ts DESC LIMIT ? OFFSET ?`
 	args = append(args, f.Limit, f.Offset)
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -766,6 +795,9 @@ func (s *Store) PurgeOlderThan(ctx context.Context, cutoff time.Time) (int64, er
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return 0, errors.New("usagestore: store closed")
+	}
 	res, err := s.db.ExecContext(ctx, `DELETE FROM requests WHERE ts < ?`, cutoff.UnixMilli())
 	if err != nil {
 		return 0, err
