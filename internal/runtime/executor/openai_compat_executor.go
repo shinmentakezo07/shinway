@@ -501,6 +501,22 @@ func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *shinwaya
 		var param any
 		var streamUsage helps.StreamUsageBuffer
 		defer streamUsage.Publish(ctx, reporter)
+		const maxNonSSEPreview = 512
+		var nonSSEPreview []byte
+		appendNonSSEPreview := func(line []byte) {
+			if len(nonSSEPreview) >= maxNonSSEPreview {
+				return
+			}
+			remaining := maxNonSSEPreview - len(nonSSEPreview)
+			if len(line) > remaining {
+				line = line[:remaining]
+			}
+			nonSSEPreview = append(nonSSEPreview, line...)
+			if len(nonSSEPreview) < maxNonSSEPreview {
+				nonSSEPreview = append(nonSSEPreview, '\n')
+			}
+		}
+		sawDataPayload := false
 		for scanner.Scan() {
 			line := scanner.Bytes()
 			helps.AppendAPIResponseChunk(ctx, e.cfg, line)
@@ -525,9 +541,13 @@ func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *shinwaya
 					}
 					return
 				}
+				appendNonSSEPreview(trimmedLine)
 				continue
 			}
 
+			if len(bytes.TrimSpace(trimmedLine[len("data:"):])) > 0 {
+				sawDataPayload = true
+			}
 			// OpenAI-compatible streams must use SSE data lines.
 			chunks := helps.TranslateStreamWithClaudeInputTokens(ctx, to, responseFormat, req.Model, opts.OriginalRequest, translated, bytes.Clone(trimmedLine), &param, claudeInputTokens)
 			for i := range chunks {
@@ -543,6 +563,22 @@ func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *shinwaya
 			reporter.PublishFailure(ctx, errScan)
 			select {
 			case out <- shinwayexecutor.StreamChunk{Err: errScan}:
+			case <-ctx.Done():
+			}
+		} else if !sawDataPayload {
+			// A 2xx response with an HTML/plain-text body (for example a proxy
+			// error page or a Cloudflare challenge) is not a valid completion.
+			// Without this guard the stream would be reported as a successful
+			// empty response because a synthetic [DONE] is fed below.
+			msg := "openai compat executor: upstream returned a non-SSE stream"
+			if preview := strings.TrimSpace(string(nonSSEPreview)); preview != "" {
+				msg += ": " + preview
+			}
+			streamErr := statusErr{code: http.StatusBadGateway, msg: msg}
+			helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
+			reporter.PublishFailure(ctx, streamErr)
+			select {
+			case out <- shinwayexecutor.StreamChunk{Err: streamErr}:
 			case <-ctx.Done():
 			}
 		} else {

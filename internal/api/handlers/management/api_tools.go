@@ -374,7 +374,9 @@ func (h *Handler) refreshAntigravityOAuthAccessToken(ctx context.Context, auth *
 	if h != nil && h.authManager != nil {
 		auth.LastRefreshedAt = now
 		auth.UpdatedAt = now
-		_, _ = h.authManager.Update(ctx, auth)
+		if _, err := h.authManager.Update(ctx, auth); err != nil {
+			return "", fmt.Errorf("persist refreshed antigravity auth: %w", err)
+		}
 	}
 
 	return strings.TrimSpace(tokenResp.AccessToken), nil

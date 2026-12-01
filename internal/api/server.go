@@ -129,6 +129,12 @@ func NewServer(cfg *config.Config, authManager *auth.Manager, accessManager *sdk
 
 	// Create gin engine
 	engine := gin.New()
+	// Do not trust X-Forwarded-For / X-Real-IP from arbitrary clients. Gin's
+	// default trusts every proxy, which lets remote callers spoof 127.0.0.1 for
+	// the management localhost check and evade the failed-attempt ban.
+	// Deployments behind a trusted reverse proxy can enable remote management
+	// explicitly instead of relying on forwarded headers.
+	_ = engine.SetTrustedProxies(nil)
 	if optionState.engineConfigurator != nil {
 		optionState.engineConfigurator(engine)
 	}

@@ -42,13 +42,16 @@ func (m *Manager) Providers() []Provider {
 }
 
 // Authenticate evaluates providers until one succeeds.
+// When no providers are configured it fails closed instead of allowing anonymous
+// access; callers that intentionally want an open gateway must register an explicit
+// allow-all provider.
 func (m *Manager) Authenticate(ctx context.Context, r *http.Request) (*Result, *AuthError) {
 	if m == nil {
-		return nil, nil
+		return nil, NewNoProvidersError()
 	}
 	providers := m.Providers()
 	if len(providers) == 0 {
-		return nil, nil
+		return nil, NewNoProvidersError()
 	}
 
 	var (

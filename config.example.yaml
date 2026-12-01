@@ -15,6 +15,8 @@ tls:
 remote-management:
   # Whether to allow remote (non-localhost) management access.
   # When false, only localhost can access management endpoints (a key is still required).
+  # Forwarded headers (X-Forwarded-For/X-Real-IP) are not trusted for this check;
+  # the TCP peer address must be loopback. Enable allow-remote when using a reverse proxy.
   allow-remote: false
 
   # Management key. If a plaintext value is provided here, it will be hashed on startup.

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -277,8 +278,12 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 		c.Header("X-CPA-BUILD-DATE", buildinfo.BuildDate)
 		c.Header("X-CPA-SUPPORT-PLUGIN", pluginhost.SupportPluginHeaderValue())
 
-		clientIP := c.ClientIP()
-		localClient := clientIP == "127.0.0.1" || clientIP == "::1"
+		// Use the transport peer address, not Gin's ClientIP(): the latter reads
+		// X-Forwarded-For and lets a remote caller claim 127.0.0.1. A malformed
+		// RemoteAddr yields an empty string, which is treated as non-local.
+		clientIP := c.RemoteIP()
+		parsedIP := net.ParseIP(clientIP)
+		localClient := parsedIP != nil && parsedIP.IsLoopback()
 
 		// Accept either Authorization: Bearer <key> or X-Management-Key
 		var provided string

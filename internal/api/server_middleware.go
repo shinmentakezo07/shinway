@@ -141,26 +141,30 @@ func corsMiddleware() gin.HandlerFunc {
 }
 
 // AuthMiddleware returns a Gin middleware handler that authenticates requests
-// using the configured authentication providers. When no providers are available,
-// it allows all requests (legacy behaviour).
+// using the configured authentication providers. It fails closed when no manager
+// or no providers are available; an intentionally open gateway must register an
+// explicit allow-all access provider.
 func AuthMiddleware(manager *sdkaccess.Manager) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if manager == nil {
-			c.Next()
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Authentication is not configured"})
 			return
 		}
 
 		result, err := manager.Authenticate(c.Request.Context(), c.Request)
-		if err == nil {
-			if result != nil {
-				c.Set("userApiKey", result.Principal)
-				c.Set("accessProvider", result.Provider)
-				if len(result.Metadata) > 0 {
-					c.Set("accessMetadata", result.Metadata)
-				}
+		if err == nil && result != nil {
+			c.Set("userApiKey", result.Principal)
+			c.Set("accessProvider", result.Provider)
+			if len(result.Metadata) > 0 {
+				c.Set("accessMetadata", result.Metadata)
 			}
 			c.Next()
 			return
+		}
+		if err == nil {
+			// A provider returned success without a result. Treat it as an
+			// authentication failure rather than letting the request through.
+			err = sdkaccess.NewNoCredentialsError()
 		}
 
 		statusCode := err.HTTPStatusCode()

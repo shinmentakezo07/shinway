@@ -83,8 +83,21 @@ func (m *Manager) Register(ctx context.Context, auth *Auth) (*Auth, error) {
 	auth.EnsureIndex()
 	authClone := auth.Clone()
 	m.mu.Lock()
+	previous, hadPrevious := m.auths[auth.ID]
 	m.auths[auth.ID] = authClone
 	m.mu.Unlock()
+
+	if err := m.persist(ctx, authClone); err != nil {
+		m.mu.Lock()
+		if hadPrevious {
+			m.auths[auth.ID] = previous
+		} else {
+			delete(m.auths, auth.ID)
+		}
+		m.mu.Unlock()
+		return nil, fmt.Errorf("register auth: persist: %w", err)
+	}
+
 	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
 		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
 	}
@@ -92,12 +105,11 @@ func (m *Manager) Register(ctx context.Context, auth *Auth) (*Auth, error) {
 		m.scheduler.upsertAuth(authClone)
 	}
 	m.queueRefreshReschedule(auth.ID)
-	_ = m.persist(ctx, auth)
-	m.hook.OnAuthRegistered(ctx, auth.Clone())
+	m.hook.OnAuthRegistered(ctx, authClone.Clone())
 	if clearedCooldown {
 		m.persistCooldownStates(ctx)
 	}
-	return auth.Clone(), nil
+	return authClone.Clone(), nil
 }
 
 // Update replaces an existing auth entry and notifies hooks.
@@ -135,6 +147,14 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 	authClone := auth.Clone()
 	m.auths[auth.ID] = authClone
 	m.mu.Unlock()
+
+	if err := m.persist(ctx, authClone); err != nil {
+		m.mu.Lock()
+		m.auths[auth.ID] = existing
+		m.mu.Unlock()
+		return nil, fmt.Errorf("update auth: persist: %w", err)
+	}
+
 	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
 		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
 	}
@@ -142,12 +162,11 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 		m.scheduler.upsertAuth(authClone)
 	}
 	m.queueRefreshReschedule(auth.ID)
-	_ = m.persist(ctx, auth)
-	m.hook.OnAuthUpdated(ctx, auth.Clone())
+	m.hook.OnAuthUpdated(ctx, authClone.Clone())
 	if clearedCooldown {
 		m.persistCooldownStates(ctx)
 	}
-	return auth.Clone(), nil
+	return authClone.Clone(), nil
 }
 
 // Remove deletes an auth from runtime state without persisting.

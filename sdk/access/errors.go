@@ -66,6 +66,13 @@ func NewNoCredentialsError() *AuthError {
 	return newAuthError(AuthErrorCodeNoCredentials, "Missing API key", http.StatusUnauthorized, nil)
 }
 
+// NewNoProvidersError reports that no request authentication providers are configured.
+// It is intentionally distinct from a missing client key so operators can tell the
+// difference between "the caller forgot a key" and "the server has no auth configured".
+func NewNoProvidersError() *AuthError {
+	return newAuthError(AuthErrorCodeNoCredentials, "No authentication providers configured", http.StatusUnauthorized, nil)
+}
+
 func NewInvalidCredentialError() *AuthError {
 	return newAuthError(AuthErrorCodeInvalidCredential, "Invalid API key", http.StatusUnauthorized, nil)
 }
