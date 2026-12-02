@@ -7,6 +7,22 @@ listener with `wireproxy`, and persists the account in `/data`.
 It does **not** need `/dev/net/tun`, `NET_ADMIN`, or a kernel WireGuard module,
 so it works in ordinary Docker containers and on Railway.
 
+## Single-container mode (Railway)
+
+The root shinway image can run both processes in one container. This is the
+simplest Railway setup:
+
+- Deploy the repository root.
+- Mount one volume at `/data`.
+- Set `WARP_ENABLED=true` and `MANAGEMENT_PASSWORD=<your-password>`.
+- Generate a domain. Railway's `PORT` is applied to the config automatically.
+
+The entrypoint starts WARP on `127.0.0.1:1080`, waits for `/readyz`, then starts
+shinway with `-config /data/config.yaml`. On first boot it seeds that config
+with `auth-dir: /data/auths` and `proxy-url: warp://127.0.0.1:1080`.
+
+No second service, private networking, or custom start command is required.
+
 ## Docker
 
 Build and run the sidecar:
@@ -51,10 +67,10 @@ proxy-url: "socks5://warp:1080"
 To route only one provider through WARP, set `proxy-url: "warp"` or
 `proxy-url: "socks5://warp:1080"` on that credential instead of globally.
 
-## Railway
+## Two-service Railway setup
 
-Deploy the sidecar as a separate service in the same Railway project as
-shinway:
+If you prefer to keep WARP in its own service, deploy the sidecar in the same
+Railway project as shinway:
 
 1. Create a new service from this repository and set its **root directory** to
    `deploy/warp`. Railway will use `deploy/warp/Dockerfile` and

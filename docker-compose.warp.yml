@@ -25,7 +25,7 @@ services:
       - "127.0.0.1:1080:1080"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${HEALTH_PORT:-$${PORT:-9080}}/readyz >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:$${HEALTH_PORT:-$${PORT:-9080}}/readyz >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5

@@ -151,7 +151,7 @@ while [ "${attempt}" -le 3 ]; do
     if ! kill -0 "${CHILD_PID}" 2>/dev/null; then
       break
     fi
-    if wget -qO- "http://${HEALTH_HOST}:${HEALTH_PORT}/readyz" >/dev/null 2>&1; then
+    if curl -fsS "http://${HEALTH_HOST}:${HEALTH_PORT}/readyz" >/dev/null 2>&1; then
       ready=1
       break
     fi

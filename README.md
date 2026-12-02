@@ -508,13 +508,22 @@ If a provider rejects your VPS address (for example, DeepAI returns `DeepAI is n
 
 `warp://host:port` selects a non-default endpoint. When shinway runs in Docker, use `warp://host.docker.internal:40000` with a host gateway entry, or point at a WARP sidecar service name. Per-credential `proxy-url` still wins over the global setting, so a credential can opt out with `proxy-url: "direct"`.
 
-For Docker and Railway, use the userspace sidecar in [`deploy/warp`](deploy/warp/README.md). It needs no TUN device or `NET_ADMIN`, exposes SOCKS5 on port `1080`, and works with the Compose override:
+For Railway, the simplest path is the single-container mode built into the root image:
+
+- Deploy the repository root.
+- Mount one volume at `/data`.
+- Set `WARP_ENABLED=true` and `MANAGEMENT_PASSWORD=<your-password>`.
+- Generate a domain. The image applies Railway's `PORT` to the config automatically.
+
+The image starts WARP on `127.0.0.1:1080` and seeds `/data/config.yaml` with `proxy-url: "warp://127.0.0.1:1080"`. No second service, private networking, or custom start command is needed.
+
+For Docker or a separate WARP service, use the userspace sidecar in [`deploy/warp`](deploy/warp/README.md). It needs no TUN device or `NET_ADMIN`, exposes SOCKS5 on port `1080`, and works with the Compose override:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.warp.yml up -d --build
 ```
 
-Then set `proxy-url: "warp://warp:1080"`. On Railway, deploy `deploy/warp` as a separate service with a volume at `/data` and use `proxy-url: "warp://warp.railway.internal:1080"`.
+Then set `proxy-url: "warp://warp:1080"`. On Railway, you can also deploy `deploy/warp` as a separate service with a volume at `/data` and use `proxy-url: "warp://warp.railway.internal:1080"`.
 
 WARP changes the egress IP, but it is still a VPN-class address. Providers that specifically block VPN ranges may continue to reject it; in that case use a residential or mobile SOCKS5/HTTP proxy instead.
 
