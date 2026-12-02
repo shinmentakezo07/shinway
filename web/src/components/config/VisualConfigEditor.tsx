@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/icons';
 import { ConfigSection } from '@/components/config/ConfigSection';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
-import { isWarpProxyUrl } from '@/hooks/useVisualConfig';
+import { isWarpProxyUrl, nextWarpToggleProxyUrl } from '@/hooks/useVisualConfig';
 import type {
   PayloadFilterRule,
   PayloadParamValidationErrorCode,
@@ -231,9 +231,11 @@ export function VisualConfigEditor({
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const highlightedElRef = useRef<HTMLElement | null>(null);
-  // Last non-WARP proxy URL, so turning the WARP toggle off restores it.
-  const customProxyUrlRef = useRef('');
   const warpEnabled = isWarpProxyUrl(values.proxyUrl);
+  // Last non-WARP proxy URL, so turning the WARP toggle off restores it.
+  const customProxyUrlRef = useRef(warpEnabled ? '' : values.proxyUrl.trim());
+  // Last WARP endpoint, so turning the WARP toggle on restores it.
+  const warpProxyUrlRef = useRef(warpEnabled ? values.proxyUrl.trim() : '');
 
   const handleModeChange = useCallback((next: EditorMode) => {
     setMode(next);
@@ -318,10 +320,14 @@ export function VisualConfigEditor({
     []
   );
 
-  // Remember the last non-WARP proxy so toggling WARP off can restore it.
+  // Remember the last proxy for each mode so toggling restores the same endpoint.
   useEffect(() => {
-    if (!warpEnabled && values.proxyUrl.trim() !== '') {
-      customProxyUrlRef.current = values.proxyUrl;
+    const proxyUrl = values.proxyUrl.trim();
+    if (proxyUrl === '') return;
+    if (warpEnabled) {
+      warpProxyUrlRef.current = proxyUrl;
+    } else {
+      customProxyUrlRef.current = proxyUrl;
     }
   }, [values.proxyUrl, warpEnabled]);
 
@@ -382,11 +388,13 @@ export function VisualConfigEditor({
   );
   const handleWarpToggle = useCallback(
     (enabled: boolean) => {
-      if (enabled) {
-        onChange({ proxyUrl: 'warp' });
-        return;
-      }
-      onChange({ proxyUrl: customProxyUrlRef.current });
+      onChange({
+        proxyUrl: nextWarpToggleProxyUrl(
+          enabled,
+          customProxyUrlRef.current,
+          warpProxyUrlRef.current
+        ),
+      });
     },
     [onChange]
   );

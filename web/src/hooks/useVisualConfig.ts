@@ -449,6 +449,22 @@ export function isWarpProxyUrl(raw: string): boolean {
   return normalized === 'warp' || normalized.startsWith('warp://');
 }
 
+/**
+ * Proxy URL to write when the WARP toggle changes state.
+ *
+ * Enabling restores the last WARP endpoint (for example warp://127.0.0.1:1080
+ * in the single-container setup) instead of resetting to the local-client
+ * shorthand. Disabling restores the last non-WARP proxy.
+ */
+export function nextWarpToggleProxyUrl(
+  enabled: boolean,
+  lastCustomProxyUrl: string,
+  lastWarpProxyUrl: string
+): string {
+  if (!enabled) return lastCustomProxyUrl;
+  return lastWarpProxyUrl || 'warp';
+}
+
 function parsePayloadHeaders(raw: unknown, idPrefix: string): PayloadHeaderEntry[] {
   const record = asRecord(raw);
   if (!record) return [];
