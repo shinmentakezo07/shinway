@@ -36,6 +36,29 @@ type Setting struct {
 	URL  *url.URL
 }
 
+const (
+	// WarpDefaultProxyURL is the local SOCKS5 endpoint exposed by the
+	// Cloudflare WARP client when it runs in proxy mode.
+	WarpDefaultProxyURL = "socks5://127.0.0.1:40000"
+
+	warpSchemePrefix = "warp://"
+)
+
+// normalizeWarpProxy rewrites the WARP shorthand ("warp" or "warp://host:port")
+// into a concrete SOCKS5 URL. The bool reports whether the value was a WARP
+// alias. A bare "warp" points at the local client; "warp://host:port" lets a
+// container reach a WARP proxy running on the host or in a sidecar.
+func normalizeWarpProxy(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if strings.EqualFold(trimmed, "warp") {
+		return WarpDefaultProxyURL, true
+	}
+	if len(trimmed) >= len(warpSchemePrefix) && strings.EqualFold(trimmed[:len(warpSchemePrefix)], warpSchemePrefix) {
+		return "socks5://" + trimmed[len(warpSchemePrefix):], true
+	}
+	return trimmed, false
+}
+
 // Parse normalizes a proxy configuration value into inherit, direct, or proxy modes.
 func Parse(raw string) (Setting, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -51,10 +74,22 @@ func Parse(raw string) (Setting, error) {
 		return setting, nil
 	}
 
-	parsedURL, errParse := url.Parse(trimmed)
+	normalized, isWarp := normalizeWarpProxy(trimmed)
+	parsedURL, errParse := url.Parse(normalized)
 	if errParse != nil {
 		setting.Mode = ModeInvalid
 		return setting, fmt.Errorf("parse proxy URL failed")
+	}
+	if isWarp {
+		host := parsedURL.Hostname()
+		if host == "" {
+			host = "127.0.0.1"
+		}
+		port := parsedURL.Port()
+		if port == "" {
+			port = "40000"
+		}
+		parsedURL.Host = net.JoinHostPort(host, port)
 	}
 	if parsedURL.Scheme == "" || parsedURL.Host == "" {
 		setting.Mode = ModeInvalid
@@ -266,16 +301,16 @@ func Redact(raw string) string {
 		return ""
 	}
 
-	parsedURL, errParse := url.Parse(trimmed)
-	if errParse != nil || parsedURL.Scheme == "" || parsedURL.Host == "" {
+	setting, errParse := Parse(trimmed)
+	if errParse != nil || setting.Mode != ModeProxy || setting.URL == nil {
 		return "<invalid proxy URL>"
 	}
 
 	redacted := &url.URL{
-		Scheme: parsedURL.Scheme,
-		Host:   parsedURL.Host,
+		Scheme: setting.URL.Scheme,
+		Host:   setting.URL.Host,
 	}
-	if parsedURL.User != nil {
+	if setting.URL.User != nil {
 		redacted.User = url.User("redacted")
 	}
 	return redacted.String()

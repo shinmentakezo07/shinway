@@ -443,6 +443,12 @@ export function parseDisableImageGenerationMode(raw: unknown): DisableImageGener
   return 'false';
 }
 
+/** True when the proxy setting targets Cloudflare WARP (local shorthand or a warp:// endpoint). */
+export function isWarpProxyUrl(raw: string): boolean {
+  const normalized = raw.trim().toLowerCase();
+  return normalized === 'warp' || normalized.startsWith('warp://');
+}
+
 function parsePayloadHeaders(raw: unknown, idPrefix: string): PayloadHeaderEntry[] {
   const record = asRecord(raw);
   if (!record) return [];

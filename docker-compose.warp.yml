@@ -1,0 +1,40 @@
+# Adds a userspace Cloudflare WARP SOCKS5 sidecar to the main compose stack.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.warp.yml up -d --build
+#
+# Then set the shinway config to:
+#   proxy-url: "warp://warp:1080"
+#
+# The sidecar needs no TUN device, NET_ADMIN, or host kernel access.
+services:
+  warp:
+    build:
+      context: ./deploy/warp
+      dockerfile: Dockerfile
+    container_name: shinway-warp
+    environment:
+      SOCKS5_PORT: "1080"
+      # HTTP_PORT: "8080"          # optional HTTP proxy listener
+      # WARP_LICENSE_KEY: ""       # optional WARP+ license
+      # WARP_MTU: "1280"
+    volumes:
+      - warp-data:/data
+    ports:
+      # Local debugging only. Remove this mapping if you do not need it,
+      # and never expose SOCKS5 on a public interface.
+      - "127.0.0.1:1080:1080"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:$${HEALTH_PORT:-$${PORT:-9080}}/readyz >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  cli-proxy-api:
+    depends_on:
+      warp:
+        condition: service_healthy
+
+volumes:
+  warp-data:

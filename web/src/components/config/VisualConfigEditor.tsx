@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/icons';
 import { ConfigSection } from '@/components/config/ConfigSection';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
+import { isWarpProxyUrl } from '@/hooks/useVisualConfig';
 import type {
   PayloadFilterRule,
   PayloadParamValidationErrorCode,
@@ -230,6 +231,9 @@ export function VisualConfigEditor({
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const highlightedElRef = useRef<HTMLElement | null>(null);
+  // Last non-WARP proxy URL, so turning the WARP toggle off restores it.
+  const customProxyUrlRef = useRef('');
+  const warpEnabled = isWarpProxyUrl(values.proxyUrl);
 
   const handleModeChange = useCallback((next: EditorMode) => {
     setMode(next);
@@ -314,6 +318,13 @@ export function VisualConfigEditor({
     []
   );
 
+  // Remember the last non-WARP proxy so toggling WARP off can restore it.
+  useEffect(() => {
+    if (!warpEnabled && values.proxyUrl.trim() !== '') {
+      customProxyUrlRef.current = values.proxyUrl;
+    }
+  }, [values.proxyUrl, warpEnabled]);
+
   // Close the results dropdown (keeping the query) when clicking outside the search box.
   useEffect(() => {
     if (!searchOpen) return;
@@ -367,6 +378,16 @@ export function VisualConfigEditor({
 
   const handleApiKeysTextChange = useCallback(
     (apiKeysText: string) => onChange({ apiKeysText }),
+    [onChange]
+  );
+  const handleWarpToggle = useCallback(
+    (enabled: boolean) => {
+      if (enabled) {
+        onChange({ proxyUrl: 'warp' });
+        return;
+      }
+      onChange({ proxyUrl: customProxyUrlRef.current });
+    },
     [onChange]
   );
   const handlePluginStoreSourcesChange = useCallback(
@@ -586,10 +607,23 @@ export function VisualConfigEditor({
     <FieldAnchor fieldId="proxyUrl">
       <Input
         label={t('config_management.visual.sections.network.proxy_url')}
-        placeholder="socks5://user:pass@127.0.0.1:1080/"
+        placeholder="warp or socks5://user:pass@127.0.0.1:1080/"
         value={values.proxyUrl}
         onChange={(e) => onChange({ proxyUrl: e.target.value })}
         disabled={disabled}
+        hint={t('config_management.visual.sections.network.proxy_url_hint')}
+      />
+    </FieldAnchor>
+  );
+
+  const warpToggle = (
+    <FieldAnchor fieldId="warpEnabled">
+      <ToggleRow
+        title={t('config_management.visual.sections.network.warp_enabled')}
+        description={t('config_management.visual.sections.network.warp_enabled_desc')}
+        checked={warpEnabled}
+        disabled={disabled}
+        onChange={handleWarpToggle}
       />
     </FieldAnchor>
   );
@@ -858,6 +892,7 @@ export function VisualConfigEditor({
             <div className={styles.simpleField}>{portField}</div>
             {apiKeysField}
             <div className={styles.simpleField}>{proxyUrlField}</div>
+            {warpToggle}
             {debugToggle}
             {loggingToFileToggle}
             {quotaSwitchProjectToggle}
@@ -1072,6 +1107,7 @@ export function VisualConfigEditor({
               <SectionStack>
                 <SectionGrid>
                   {proxyUrlField}
+                  {warpToggle}
                   <FieldAnchor fieldId="requestRetry">
                     <Input
                       label={t('config_management.visual.sections.network.request_retry')}

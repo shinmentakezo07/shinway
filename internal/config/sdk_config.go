@@ -7,6 +7,9 @@ package config
 // SDKConfig represents the application's configuration, loaded from a YAML file.
 type SDKConfig struct {
 	// ProxyURL is the URL of an optional proxy server to use for outbound requests.
+	// Set it to "warp" to use the local Cloudflare WARP SOCKS5 proxy
+	// (socks5://127.0.0.1:40000), or "warp://host:port" for a WARP proxy
+	// reachable elsewhere (for example from inside a container).
 	ProxyURL string `yaml:"proxy-url" json:"proxy-url"`
 
 	// DisableImageGeneration controls whether the built-in image_generation tool is injected/allowed.

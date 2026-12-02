@@ -470,7 +470,7 @@ OAuth callbacks use provider-specific ports: Codex `1455`, Claude `54545`, Antig
 | `commercial-mode` | Disables high-overhead request logging/middleware |
 | `logging-to-file`, `logs-max-total-size-mb`, `error-logs-max-files` | Log destination and rotation |
 | `usage-statistics-enabled`, `redis-usage-queue-retention-seconds` | In-memory usage aggregation and queue retention |
-| `proxy-url` | Global upstream proxy (`http`, `https`, `socks5`) |
+| `proxy-url` | Global upstream proxy (`http`, `https`, `socks5`, or `warp` for Cloudflare WARP) |
 | `request-retry`, `max-retry-credentials`, `max-retry-interval` | Retry behavior |
 | `disable-cooling`, `save-cooldown-status`, `transient-error-cooldown-seconds` | Cooldown behavior |
 | `quota-exceeded` | Project/model fallback after quota errors |
@@ -479,6 +479,44 @@ OAuth callbacks use provider-specific ports: Codex `1455`, Claude `54545`, Antig
 | `payload` | Default/override/filter rules for upstream JSON |
 | `codex`, `xai`, `nvidia` | Provider-wide behavior switches |
 | `nonstream-keepalive-interval`, `streaming` | Keep-alives for long responses |
+
+### Cloudflare WARP egress
+
+If a provider rejects your VPS address (for example, DeepAI returns `DeepAI is not available with a VPN`), route upstream requests through Cloudflare WARP:
+
+1. Install and start the Cloudflare WARP client for your OS. Register the device once if needed, then enable proxy mode and connect:
+
+   ```bash
+   warp-cli registration new   # first run only
+   warp-cli mode proxy
+   warp-cli connect
+   ```
+
+   WARP exposes a SOCKS5 listener on `127.0.0.1:40000`.
+
+2. Set `proxy-url` in `config.yaml` or the management panel:
+
+   ```yaml
+   proxy-url: "warp"
+   ```
+
+3. Verify the egress address:
+
+   ```bash
+   curl --socks5-hostname 127.0.0.1:40000 https://www.cloudflare.com/cdn-cgi/trace
+   ```
+
+`warp://host:port` selects a non-default endpoint. When shinway runs in Docker, use `warp://host.docker.internal:40000` with a host gateway entry, or point at a WARP sidecar service name. Per-credential `proxy-url` still wins over the global setting, so a credential can opt out with `proxy-url: "direct"`.
+
+For Docker and Railway, use the userspace sidecar in [`deploy/warp`](deploy/warp/README.md). It needs no TUN device or `NET_ADMIN`, exposes SOCKS5 on port `1080`, and works with the Compose override:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.warp.yml up -d --build
+```
+
+Then set `proxy-url: "warp://warp:1080"`. On Railway, deploy `deploy/warp` as a separate service with a volume at `/data` and use `proxy-url: "warp://warp.railway.internal:1080"`.
+
+WARP changes the egress IP, but it is still a VPN-class address. Providers that specifically block VPN ranges may continue to reject it; in that case use a residential or mobile SOCKS5/HTTP proxy instead.
 
 ### Routing
 

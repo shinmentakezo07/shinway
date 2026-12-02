@@ -172,6 +172,8 @@ redis-usage-queue-retention-seconds: 60
 #   The Usage dashboard in the management panel (/usage route) reads these.
 
 # Proxy URL. Supports socks5/http/https protocols. Example: socks5://user:pass@192.168.1.1:1080/
+# Set to "warp" to use the local Cloudflare WARP SOCKS5 proxy (127.0.0.1:40000);
+# use "warp://host:port" when WARP runs on another host or in a sidecar container.
 # Per-entry proxy-url also supports "direct" or "none" to bypass both the global proxy-url and environment proxies explicitly.
 proxy-url: ""
 

@@ -125,7 +125,16 @@ export const CONFIG_FIELD_SEARCH_INDEX: ConfigFieldSearchEntry[] = [
     fieldId: 'proxyUrl',
     sectionId: 'network',
     labelKey: L('sections.network.proxy_url'),
+    hintKey: L('sections.network.proxy_url_hint'),
     yamlKeys: ['proxy-url'],
+  },
+  {
+    fieldId: 'warpEnabled',
+    sectionId: 'network',
+    labelKey: L('sections.network.warp_enabled'),
+    hintKey: L('sections.network.warp_enabled_desc'),
+    yamlKeys: ['proxy-url'],
+    keywords: ['warp', 'cloudflare', 'vpn'],
   },
   {
     fieldId: 'requestRetry',

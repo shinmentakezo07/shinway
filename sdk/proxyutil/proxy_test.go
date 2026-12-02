@@ -39,6 +39,9 @@ func TestParse(t *testing.T) {
 		{name: "https", input: "https://proxy.example.com:8443", want: ModeProxy},
 		{name: "socks5", input: "socks5://proxy.example.com:1080", want: ModeProxy},
 		{name: "socks5h", input: "socks5h://proxy.example.com:1080", want: ModeProxy},
+		{name: "warp", input: "warp", want: ModeProxy},
+		{name: "warp uppercase", input: "WARP", want: ModeProxy},
+		{name: "warp url", input: "warp://proxy.example.com:40001", want: ModeProxy},
 		{name: "invalid", input: "bad-value", want: ModeInvalid, wantErr: true},
 	}
 
@@ -58,6 +61,80 @@ func TestParse(t *testing.T) {
 				t.Fatalf("mode = %d, want %d", setting.Mode, tt.want)
 			}
 		})
+	}
+}
+
+func TestParseWarpEndpoint(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "shorthand", input: "warp", want: "socks5://127.0.0.1:40000"},
+		{name: "shorthand uppercase", input: "WARP", want: "socks5://127.0.0.1:40000"},
+		{name: "custom port", input: "warp://127.0.0.1:40001", want: "socks5://127.0.0.1:40001"},
+		{name: "default port", input: "warp://127.0.0.1", want: "socks5://127.0.0.1:40000"},
+		{name: "empty host", input: "warp://", want: "socks5://127.0.0.1:40000"},
+		{name: "remote host", input: "warp://warp:40000", want: "socks5://warp:40000"},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			setting, errParse := Parse(tt.input)
+			if errParse != nil {
+				t.Fatalf("Parse returned error: %v", errParse)
+			}
+			if setting.Mode != ModeProxy {
+				t.Fatalf("mode = %d, want %d", setting.Mode, ModeProxy)
+			}
+			if setting.URL == nil {
+				t.Fatal("expected URL, got nil")
+			}
+			if got := setting.URL.String(); got != tt.want {
+				t.Fatalf("URL = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildHTTPTransportWarp(t *testing.T) {
+	t.Parallel()
+
+	transport, mode, errBuild := BuildHTTPTransport("warp")
+	if errBuild != nil {
+		t.Fatalf("BuildHTTPTransport returned error: %v", errBuild)
+	}
+	if mode != ModeProxy {
+		t.Fatalf("mode = %d, want %d", mode, ModeProxy)
+	}
+	if transport == nil {
+		t.Fatal("expected transport, got nil")
+	}
+	if transport.Proxy != nil {
+		t.Fatal("expected WARP transport to bypass the http proxy function")
+	}
+	if transport.DialContext == nil {
+		t.Fatal("expected WARP transport to have a SOCKS5 DialContext")
+	}
+}
+
+func TestBuildDialerWarp(t *testing.T) {
+	t.Parallel()
+
+	dialer, mode, errBuild := BuildDialer("warp")
+	if errBuild != nil {
+		t.Fatalf("BuildDialer returned error: %v", errBuild)
+	}
+	if mode != ModeProxy {
+		t.Fatalf("mode = %d, want %d", mode, ModeProxy)
+	}
+	if dialer == nil {
+		t.Fatal("expected dialer, got nil")
 	}
 }
 
@@ -361,6 +438,11 @@ func TestRedactProxyURL(t *testing.T) {
 			name:  "without credentials",
 			input: "socks5://proxy.example.com:1080",
 			want:  "socks5://proxy.example.com:1080",
+		},
+		{
+			name:  "warp shorthand",
+			input: "warp",
+			want:  "socks5://127.0.0.1:40000",
 		},
 		{
 			name:  "invalid",
