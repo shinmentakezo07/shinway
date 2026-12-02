@@ -42,14 +42,14 @@ describe('OpenCode Zen provider', () => {
   test('exposes the opencode request-identity header defaults', () => {
     expect(ZEN_DEFAULT_HTTP_REFERER).toBe('https://opencode.ai/');
     expect(ZEN_DEFAULT_X_TITLE).toBe('opencode');
-    expect(ZEN_DEFAULT_USER_AGENT).toBe('opencode/1.18.18');
+    expect(ZEN_DEFAULT_USER_AGENT).toBe('opencode/1.19.3 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.14');
   });
 
   test('withZenIdentityHeaders fills the opencode identity defaults when absent', () => {
     const headers = withZenIdentityHeaders({ Authorization: 'Bearer oc-test' });
     expect(headers['HTTP-Referer']).toBe('https://opencode.ai/');
     expect(headers['X-Title']).toBe('opencode');
-    expect(headers['User-Agent']).toBe('opencode/1.18.18');
+    expect(headers['User-Agent']).toBe('opencode/1.19.3 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.14');
     // Existing headers are preserved untouched.
     expect(headers.Authorization).toBe('Bearer oc-test');
   });
@@ -93,7 +93,7 @@ describe('OpenCode Zen provider', () => {
     const config: Config = {
       zenApiKeys: [
         { apiKey: 'oc-1', baseUrl: ZEN_DEFAULT_BASE_URL },
-        { apiKey: 'oc-2', models: [{ name: 'glm-5.2', alias: 'glm' }] },
+        { apiKey: 'oc-2', models: [{ name: 'glm-5.3', alias: 'glm' }] },
       ],
     };
     const entries = extractZenEntries(config);
@@ -167,14 +167,14 @@ describe('OpenCode Zen provider', () => {
         statusCode: 200,
         header: {},
         bodyText: '',
-        body: { data: [{ id: 'glm-5.2', object: 'model' }] },
+        body: { data: [{ id: 'glm-5.3', object: 'model' }] },
       };
     }) as typeof apiCallApi.request;
 
     const list = await modelsApi.fetchV1ModelsViaApiCall(ZEN_DEFAULT_BASE_URL, 'oc-test-key');
 
     expect(requestedUrl).toBe('https://opencode.ai/zen/v1/models');
-    expect(list.some((m) => m.name === 'glm-5.2')).toBeTrue();
+    expect(list.some((m) => m.name === 'glm-5.3')).toBeTrue();
   });
 
   test('preserves legacy websocket settings when updating Zen configuration', async () => {

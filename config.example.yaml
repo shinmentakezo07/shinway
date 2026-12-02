@@ -440,22 +440,22 @@ nonstream-keepalive-interval: 0
 # served at https://opencode.ai/zen/v1/chat/completions; get an API key from
 # https://opencode.ai/auth. Multiple entries round-robin automatically; use
 # "weight" for weighted selection. Model IDs use the plain upstream names
-# (e.g. "glm-5.2", "deepseek-v4-pro", "kimi-k3").
+# (e.g. "glm-5.3", "deepseek-v4-pro", "kimi-k3").
 # Only the chat-completions-served model families (GLM, DeepSeek, Kimi, MiniMax,
 # free promo models) are supported; Zen's GPT/Claude/Qwen/Gemini families use
 # different endpoint shapes and are not routed through this provider.
 # zen-api-key:
 #   - api-key: "oc-..."
 #     weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
-#     prefix: "zen" # optional: require calls like "zen/glm-5.2" to target this credential
+#     prefix: "zen" # optional: require calls like "zen/glm-5.3" to target this credential
 #     disable-cooling: false # optional: per-auth override for auth/model cooldown scheduling
 #     base-url: "https://opencode.ai/zen/v1" # optional; defaults to the hosted Zen endpoint
 #     headers:
 #       X-Custom-Header: "custom-value"
 #     proxy-url: "socks5://proxy.example.com:1080"
 #     models:
-#       - name: "glm-5.2"
-#         alias: "glm-5.2"
+#       - name: "glm-5.3"
+#         alias: "glm-5.3"
 #         display-name: "GLM 5.2"
 #         force-mapping: true
 #       - name: "deepseek-v4-pro"

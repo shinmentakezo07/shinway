@@ -12,7 +12,8 @@ export const ZEN_DEFAULT_BASE_URL = 'https://opencode.ai/zen/v1';
 // exercise the same wire identity as proxied requests.
 export const ZEN_DEFAULT_HTTP_REFERER = 'https://opencode.ai/';
 export const ZEN_DEFAULT_X_TITLE = 'opencode';
-export const ZEN_DEFAULT_USER_AGENT = 'opencode/1.18.18';
+export const ZEN_DEFAULT_USER_AGENT =
+  'opencode/1.19.3 ai-sdk/provider-utils/4.0.23 runtime/bun/1.3.14';
 
 /**
  * Fills the opencode request-identity defaults (HTTP-Referer, X-Title,

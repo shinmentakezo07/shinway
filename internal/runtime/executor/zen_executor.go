@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
+	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
 	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
 	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
@@ -25,7 +26,7 @@ const ZenProviderKey = "zen"
 const (
 	zenDefaultHTTPReferer = "https://opencode.ai/"
 	zenDefaultXTitle      = "opencode"
-	zenDefaultUserAgent   = "opencode/1.18.18"
+	zenDefaultUserAgent   = "opencode/" + zenV1ClientVersion + " ai-sdk/provider-utils/" + zenV1ChatSDK + " runtime/bun/" + zenV1BunVersion
 )
 
 // ZenExecutor executes OpenCode Zen requests through the shared OpenAI-compatible
@@ -37,8 +38,9 @@ const (
 // (HTTP-Referer: https://opencode.ai/, X-Title: opencode) unless overridden in
 // zen-header-defaults.
 type ZenExecutor struct {
-	inner *OpenAICompatExecutor
-	cfg   *config.Config
+	inner     *OpenAICompatExecutor
+	cfg       *config.Config
+	userAgent string
 }
 
 // NewZenExecutor creates a new OpenCode Zen executor that delegates wire work
@@ -64,7 +66,9 @@ func NewZenExecutor(cfg *config.Config) *ZenExecutor {
 			defaults.UserAgent = cfg.ZenHeaderDefaults.UserAgent
 		}
 	}
+	e.userAgent = defaults.UserAgent
 	e.inner.SetHeaderDefaults(&defaults)
+	e.inner.SetRequestHeaderHook(e.applyIdentityHeaders)
 	return e
 }
 
@@ -294,12 +298,36 @@ func (e *ZenExecutor) Identifier() string { return ZenProviderKey }
 
 // PrepareRequest implements shinwayauth.ProviderExecutor.
 func (e *ZenExecutor) PrepareRequest(req *http.Request, auth *shinwayauth.Auth) error {
-	return e.inner.PrepareRequest(req, auth)
+	if err := e.inner.PrepareRequest(req, auth); err != nil {
+		return err
+	}
+	if req != nil {
+		applyZenIdentityHeaders(req, nil, zenIdentityFromContext(req.Context()), e.userAgent)
+	}
+	return nil
+}
+
+func (e *ZenExecutor) applyIdentityHeaders(req *http.Request, body []byte, _ *shinwayauth.Auth) {
+	if req == nil {
+		return
+	}
+	applyZenIdentityHeaders(req, body, zenIdentityFromContext(req.Context()), e.userAgent)
 }
 
 // HttpRequest implements shinwayauth.ProviderExecutor.
 func (e *ZenExecutor) HttpRequest(ctx context.Context, auth *shinwayauth.Auth, req *http.Request) (*http.Response, error) {
-	return e.inner.HttpRequest(ctx, auth, req)
+	if req == nil {
+		return nil, fmt.Errorf("zen executor: request is nil")
+	}
+	if ctx == nil {
+		ctx = req.Context()
+	}
+	httpReq := req.WithContext(ctx)
+	if err := e.PrepareRequest(httpReq, auth); err != nil {
+		return nil, err
+	}
+	httpClient := helps.NewProxyAwareHTTPClient(ctx, e.cfg, auth, 0)
+	return httpClient.Do(httpReq)
 }
 
 // Execute implements shinwayauth.ProviderExecutor.
@@ -307,11 +335,13 @@ func (e *ZenExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req s
 	if opts.Alt == "responses/compact" {
 		return shinwayexecutor.Response{}, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
 	}
+	ctx = withZenIdentityContext(ctx, opts, req)
 	return e.inner.Execute(ctx, auth, req, opts)
 }
 
 // ExecuteStream implements shinwayauth.ProviderExecutor.
 func (e *ZenExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (*shinwayexecutor.StreamResult, error) {
+	ctx = withZenIdentityContext(ctx, opts, req)
 	return e.inner.ExecuteStream(ctx, auth, req, opts)
 }
 

@@ -263,6 +263,16 @@ func zenHeaderCaptureServer(t *testing.T, capture *http.Header) *httptest.Server
 	}))
 }
 
+func assertZenSessionID(t *testing.T, session string) {
+	t.Helper()
+	if !zenSessionPattern.MatchString(session) {
+		t.Fatalf("session id = %q, want official ses_ shape", session)
+	}
+	if !zenDescendingTimePattern.MatchString(session[4:16]) {
+		t.Fatalf("session id = %q, want descending timestamp layout", session)
+	}
+}
+
 // TestZenExecutorSendsOpencodeIdentityHeaders verifies that Zen requests carry
 // the same request-identity headers as the real opencode client by default:
 // HTTP-Referer: https://opencode.ai/, X-Title: opencode, and an opencode
@@ -295,6 +305,74 @@ func TestZenExecutorSendsOpencodeIdentityHeaders(t *testing.T) {
 	}
 	if gotVal := got.Get("User-Agent"); gotVal != zenDefaultUserAgent {
 		t.Fatalf("User-Agent = %q, want %q", gotVal, zenDefaultUserAgent)
+	}
+	if gotVal := got.Get("x-opencode-client"); gotVal != "cli" {
+		t.Fatalf("x-opencode-client = %q, want cli", gotVal)
+	}
+	session := got.Get("x-opencode-session")
+	if session == "" || got.Get("x-opencode-session-id") != session {
+		t.Fatalf("session headers = %q / %q, want one canonical session", session, got.Get("x-opencode-session-id"))
+	}
+	assertZenSessionID(t, session)
+	if project := got.Get("x-opencode-project"); !zenProjectPattern.MatchString(project) {
+		t.Fatalf("x-opencode-project = %q, want 40-char lowercase hex", project)
+	}
+	if message := got.Get("x-opencode-request"); !zenMessagePattern.MatchString(message) {
+		t.Fatalf("x-opencode-request = %q, want msg_ id", message)
+	}
+}
+
+func TestZenExecutorPreservesOfficialSessionHeader(t *testing.T) {
+	var got http.Header
+	server := zenHeaderCaptureServer(t, &got)
+	defer server.Close()
+
+	official := zenCanonicalSessionID("official-downstream")
+	project := "0123456789abcdef0123456789abcdef01234567"
+	executor := NewZenExecutor(&config.Config{})
+	auth := &shinwayauth.Auth{Attributes: map[string]string{
+		"base_url": server.URL + "/v1",
+		"api_key":  "test-key",
+	}}
+	_, err := executor.Execute(context.Background(), auth, shinwayexecutor.Request{
+		Model:   "deepseek-v4.1-flash-free",
+		Payload: []byte(`{"model":"deepseek-v4.1-flash-free","messages":[{"role":"user","content":"hi"}]}`),
+	}, shinwayexecutor.Options{
+		SourceFormat: sdktranslator.FromString("openai"),
+		Headers: http.Header{
+			"x-opencode-session":    []string{official},
+			"x-opencode-session-id": []string{official},
+			"x-opencode-project":    []string{project},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Execute error: %v", err)
+	}
+	if gotVal := got.Get("x-opencode-session"); gotVal != official {
+		t.Fatalf("x-opencode-session = %q, want preserved %q", gotVal, official)
+	}
+	if gotVal := got.Get("x-opencode-session-id"); gotVal != official {
+		t.Fatalf("x-opencode-session-id = %q, want preserved %q", gotVal, official)
+	}
+	if gotVal := got.Get("x-opencode-project"); gotVal != project {
+		t.Fatalf("x-opencode-project = %q, want preserved %q", gotVal, project)
+	}
+}
+
+func TestZenUserMessageIDStablePerTurn(t *testing.T) {
+	session := zenCanonicalSessionID("stable-message-session")
+	body := []byte(`{"messages":[{"role":"user","content":"hello"}]}`)
+	first := zenUserMessageID(session, body, nil)
+	second := zenUserMessageID(session, body, nil)
+	if first != second {
+		t.Fatalf("message id changed within a turn: %q != %q", first, second)
+	}
+	if !zenMessagePattern.MatchString(first) {
+		t.Fatalf("message id = %q, want msg_ shape", first)
+	}
+	other := zenUserMessageID(session, []byte(`{"messages":[{"role":"user","content":"different"}]}`), nil)
+	if other == first {
+		t.Fatalf("message id %q reused for a different user turn", first)
 	}
 }
 
@@ -426,5 +504,16 @@ func TestZenExecutorPrepareRequestAppliesHeaderDefaults(t *testing.T) {
 	}
 	if gotVal := req.Header.Get("X-Title"); gotVal != "opencode" {
 		t.Fatalf("X-Title = %q, want default", gotVal)
+	}
+	if gotVal := req.Header.Get("x-opencode-client"); gotVal != "cli" {
+		t.Fatalf("x-opencode-client = %q, want cli", gotVal)
+	}
+	session := req.Header.Get("x-opencode-session")
+	assertZenSessionID(t, session)
+	if gotVal := req.Header.Get("x-opencode-session-id"); gotVal != session {
+		t.Fatalf("x-opencode-session-id = %q, want %q", gotVal, session)
+	}
+	if gotVal := req.Header.Get("x-opencode-project"); !zenProjectPattern.MatchString(gotVal) {
+		t.Fatalf("x-opencode-project = %q, want 40-char lowercase hex", gotVal)
 	}
 }
