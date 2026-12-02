@@ -87,7 +87,15 @@ func (w *FileStreamingLogWriter) WriteChunkAsync(chunk []byte) {
 		return
 	}
 
-	// Make a copy of the chunk to avoid data races
+	// Make a copy of the chunk to avoid data races.
+	// PERFORMANCE NOTE: this alloc+copy runs per SSE chunk and looks like a prime
+	// sync.Pool / zero-copy target, but it is load-bearing: the caller's chunk
+	// buffer is not guaranteed to outlive this call (it may be reused/overwritten
+	// for the next chunk immediately after WriteChunkAsync returns), and the copy
+	// crosses into the async writer goroutine via chunkChan. Removing or pooling
+	// this without first auditing every call site's buffer-reuse behavior can
+	// reintroduce a data race or corrupted log output. Needs profiling data
+	// showing this is actually hot before changing it.
 	chunkCopy := make([]byte, len(chunk))
 	copy(chunkCopy, chunk)
 

@@ -435,6 +435,18 @@ func claudeThinkingReplayCanonicalJSON(raw []byte) ([]byte, bool) {
 	return canonical, errMarshal == nil
 }
 
+// PERFORMANCE NOTE: claudeThinkingReplayMu guards a single global map and two
+// global counters (entry count, claudeThinkingReplayTotalBytes), and looks like
+// a candidate for sharding/striping by key hash to cut lock contention. It is
+// NOT a safe drop-in change: enforceClaudeThinkingReplayLimitsLocked below
+// enforces GLOBAL caps (ClaudeThinkingReplayCacheMaxEntries,
+// ClaudeThinkingReplayCacheMaxTotalBytes) via oldest-timestamp-first eviction
+// across the ENTIRE cache. Sharding the map would make both the byte total and
+// the eviction order per-shard approximations, changing which sessions get
+// evicted and when under load -- a behavior change, not a pure perf fix.
+// Any contention fix here needs either a design that preserves true global
+// eviction (e.g. a separate coordinating lock, defeating the purpose) or an
+// explicit, agreed change to per-shard limits. Profile before touching this.
 func enforceClaudeThinkingReplayLimitsLocked() {
 	for len(claudeThinkingReplayEntries) > ClaudeThinkingReplayCacheMaxEntries || claudeThinkingReplayTotalBytes > ClaudeThinkingReplayCacheMaxTotalBytes {
 		if len(claudeThinkingReplayEntries) == 0 {

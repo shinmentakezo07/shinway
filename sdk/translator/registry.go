@@ -10,6 +10,15 @@ import (
 )
 
 // Registry manages translation functions across schemas.
+//
+// PERFORMANCE NOTE: mu looks removable because all internal/translator/.../init.go
+// Register() calls happen once at process init(), before any request handling.
+// It is NOT removable: SetPluginHooks is invoked at runtime from
+// sdk/shinway/service_plugins.go (live plugin-host wiring) and set back to nil
+// during service teardown (service_lifecycle.go), so hooks is mutated
+// concurrently with request-path reads of TranslateRequest/TranslateStream/
+// TranslateNonStream. Dropping or weakening this lock reintroduces a real data
+// race, not a safe optimization. See conversation/audit notes before touching this.
 type Registry struct {
 	mu        sync.RWMutex
 	requests  map[Format]map[Format]RequestTransform
@@ -224,12 +233,14 @@ func (r *Registry) TranslateNonStream(ctx context.Context, from, to Format, mode
 // TranslateTokenCount applies the registered token count response translator.
 func (r *Registry) TranslateTokenCount(ctx context.Context, from, to Format, count int64, rawJSON []byte) []byte {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-
+	var fn ResponseTransform
 	if byTarget, ok := r.responses[to]; ok {
-		if fn, isOk := byTarget[from]; isOk && fn.TokenCount != nil {
-			return fn.TokenCount(ctx, count)
-		}
+		fn = byTarget[from]
+	}
+	r.mu.RUnlock()
+
+	if fn.TokenCount != nil {
+		return fn.TokenCount(ctx, count)
 	}
 	// Most pairs intentionally have no token-count transform, and count payloads
 	// are frequently already compatible, so this is debug-level to avoid log spam.
