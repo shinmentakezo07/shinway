@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/shinmentakezo07/shinway/v7/internal/redisqueue"
 	log "github.com/sirupsen/logrus"
@@ -29,6 +30,10 @@ const (
 
 	// redisMaxLineLength bounds a single RESP line (including command arguments).
 	redisMaxLineLength = 64 << 10
+
+	// redisAuthDeadline bounds how long an unauthenticated RESP connection may
+	// occupy a goroutine/file descriptor before AUTH completes.
+	redisAuthDeadline = 30 * time.Second
 )
 
 type redisSubscriptionCommand struct {
@@ -55,6 +60,7 @@ func (s *Server) handleRedisConnection(conn net.Conn, reader *bufio.Reader) {
 
 	clientIP, localClient := resolveRemoteIP(conn.RemoteAddr())
 	authed := false
+	authDeadline := time.Now().Add(redisAuthDeadline)
 	writer := bufio.NewWriter(conn)
 	defer func() {
 		if errClose := conn.Close(); errClose != nil {
@@ -79,6 +85,11 @@ func (s *Server) handleRedisConnection(conn net.Conn, reader *bufio.Reader) {
 	for {
 		if !s.managementRoutesEnabled.Load() {
 			return
+		}
+		if authed {
+			_ = conn.SetReadDeadline(time.Time{})
+		} else {
+			_ = conn.SetReadDeadline(authDeadline)
 		}
 
 		args, errRead := readRESPArray(reader)

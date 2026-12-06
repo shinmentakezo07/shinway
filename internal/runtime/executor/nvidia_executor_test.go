@@ -95,18 +95,13 @@ func TestNVIDIAExecutorHook_SkipsDefaultWhenBodyHasKwargs(t *testing.T) {
 	}
 }
 
-func TestNVIDIAExecutorHook_AppliesSuffixThinkingAndStripsModelSuffix(t *testing.T) {
+func TestNVIDIAExecutorHook_AppliesSuffixThinking(t *testing.T) {
 	exec := NewNVIDIAExecutor(&config.Config{})
 	out := exec.translateHook([]byte(`{"messages":[],"model":"acme/unknown(high)"}`), "acme/unknown(high)")
-	outModel := exec.effectiveModel("acme/unknown(high)")
 	// Suffix handling happens through thinking.ApplyThinking (default profile:
-	// chat_template_kwargs.thinking = true) not through the step-5 default
-	// inject, and the model suffix must be stripped for the inner executor.
+	// chat_template_kwargs.thinking = true) rather than the step-5 default inject.
 	if !gjson.GetBytes(out, "chat_template_kwargs.thinking").Bool() {
 		t.Fatalf("suffix should inject thinking=true via applier, got %s", out)
-	}
-	if outModel != "acme/unknown" {
-		t.Fatalf("expected model suffix stripped, got %q", outModel)
 	}
 }
 

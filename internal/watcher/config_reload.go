@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
@@ -16,6 +17,12 @@ import (
 
 	log "github.com/sirupsen/logrus"
 )
+
+func (w *Watcher) authDirSnapshot() string {
+	w.clientsMutex.RLock()
+	defer w.clientsMutex.RUnlock()
+	return w.authDir
+}
 
 func (w *Watcher) stopConfigReloadTimer() {
 	w.configReloadMu.Lock()
@@ -71,15 +78,8 @@ func (w *Watcher) reloadConfigIfChanged() {
 	}
 	log.Infof("config file changed, reloading: %s", w.configPath)
 	if w.reloadConfig() {
-		finalHash := newHash
-		if updatedData, errRead := os.ReadFile(w.configPath); errRead == nil && len(updatedData) > 0 {
-			sumUpdated := sha256.Sum256(updatedData)
-			finalHash = hex.EncodeToString(sumUpdated[:])
-		} else if errRead != nil {
-			log.WithError(errRead).Debug("failed to compute updated config hash after reload")
-		}
 		w.clientsMutex.Lock()
-		w.lastConfigHash = finalHash
+		w.lastConfigHash = newHash
 		w.clientsMutex.Unlock()
 		w.persistConfigAsync()
 	}
@@ -95,6 +95,7 @@ func (w *Watcher) reloadConfig() bool {
 		return false
 	}
 
+	oldAuthDir := w.authDirSnapshot()
 	if w.mirroredAuthDir != "" {
 		newConfig.AuthDir = w.mirroredAuthDir
 	} else {
@@ -104,13 +105,26 @@ func (w *Watcher) reloadConfig() bool {
 			newConfig.AuthDir = resolvedAuthDir
 		}
 	}
+	authDirChanged := strings.TrimSpace(newConfig.AuthDir) != strings.TrimSpace(oldAuthDir)
 
 	w.clientsMutex.Lock()
 	var oldConfig *config.Config
 	_ = yaml.Unmarshal(w.oldConfigYaml, &oldConfig)
 	w.oldConfigYaml, _ = yaml.Marshal(newConfig)
 	w.config = newConfig
+	if authDirChanged {
+		w.authDir = newConfig.AuthDir
+	}
 	w.clientsMutex.Unlock()
+
+	if authDirChanged && w.watcher != nil {
+		if strings.TrimSpace(oldAuthDir) != "" {
+			_ = w.watcher.Remove(oldAuthDir)
+		}
+		if errAdd := w.watcher.Add(newConfig.AuthDir); errAdd != nil {
+			log.Errorf("failed to watch new auth directory %s: %v", newConfig.AuthDir, errAdd)
+		}
+	}
 
 	var affectedOAuthProviders []string
 	if oldConfig != nil {
@@ -134,7 +148,6 @@ func (w *Watcher) reloadConfig() bool {
 		}
 	}
 
-	authDirChanged := oldConfig == nil || oldConfig.AuthDir != newConfig.AuthDir
 	retryConfigChanged := oldConfig != nil && (oldConfig.RequestRetry != newConfig.RequestRetry || oldConfig.MaxRetryInterval != newConfig.MaxRetryInterval || oldConfig.MaxRetryCredentials != newConfig.MaxRetryCredentials)
 	forceAuthRefresh := oldConfig != nil && (oldConfig.ForceModelPrefix != newConfig.ForceModelPrefix || !reflect.DeepEqual(oldConfig.OAuthModelAlias, newConfig.OAuthModelAlias) || retryConfigChanged)
 

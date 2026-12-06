@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
+	log "github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v3"
 )
 
@@ -65,6 +66,9 @@ func runtimeConfigFromConfig(cfg *config.Config) (runtimeConfig, error) {
 			Version:    pluginConfigDesiredVersion(item),
 			ConfigYAML: runtimeConfigYAML(item, enabled),
 		}
+		if raw := pluginConfigRawDesiredVersion(item); raw != "" && out.Items[id].Version == "" {
+			log.Warnf("pluginhost: ignoring invalid pinned version %q for plugin %q", raw, id)
+		}
 	}
 	return out, nil
 }
@@ -115,6 +119,17 @@ func pluginConfigDesiredVersion(item config.PluginInstanceConfig) string {
 		return version
 	}
 	return normalizePluginDesiredVersion(yamlScalarString(yamlMappingValue(storeNode, "release-tag")))
+}
+
+func pluginConfigRawDesiredVersion(item config.PluginInstanceConfig) string {
+	storeNode := yamlMappingValue(&item.Raw, "store")
+	if storeNode == nil {
+		return ""
+	}
+	if version := yamlScalarString(yamlMappingValue(storeNode, "version")); version != "" {
+		return version
+	}
+	return yamlScalarString(yamlMappingValue(storeNode, "release-tag"))
 }
 
 func normalizePluginDesiredVersion(version string) string {

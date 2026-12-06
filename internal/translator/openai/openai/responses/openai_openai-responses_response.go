@@ -59,6 +59,7 @@ type oaiToResponsesState struct {
 	TotalTokens      int64
 	ReasoningTokens  int64
 	UsageSeen        bool
+	FinishReason     string
 }
 
 // responseIDCounter provides a process-wide unique counter for synthesized response identifiers.
@@ -68,8 +69,24 @@ func emitRespEvent(event string, payload []byte) []byte {
 	return translatorcommon.SSEEventData(event, payload)
 }
 
-func buildResponsesCompletedEvent(st *oaiToResponsesState, requestRawJSON []byte, nextSeq func() int) []byte {
+func responsesIncompleteReason(finishReason string) string {
+	switch strings.ToLower(strings.TrimSpace(finishReason)) {
+	case "length":
+		return "max_output_tokens"
+	case "content_filter":
+		return "content_filter"
+	default:
+		return ""
+	}
+}
+
+func buildResponsesTerminalEvent(st *oaiToResponsesState, requestRawJSON []byte, nextSeq func() int, eventType, status, incompleteReason string) []byte {
 	completed := []byte(`{"type":"response.completed","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"completed","background":false,"error":null}}`)
+	completed, _ = sjson.SetBytes(completed, "type", eventType)
+	completed, _ = sjson.SetBytes(completed, "response.status", status)
+	if incompleteReason != "" {
+		completed, _ = sjson.SetBytes(completed, "response.incomplete_details.reason", incompleteReason)
+	}
 	completed, _ = sjson.SetBytes(completed, "sequence_number", nextSeq())
 	completed, _ = sjson.SetBytes(completed, "response.id", st.ResponseID)
 	completed, _ = sjson.SetBytes(completed, "response.created_at", st.Created)
@@ -209,7 +226,7 @@ func buildResponsesCompletedEvent(st *oaiToResponsesState, requestRawJSON []byte
 		}
 		completed, _ = sjson.SetBytes(completed, "response.usage.total_tokens", total)
 	}
-	return emitRespEvent("response.completed", completed)
+	return emitRespEvent(eventType, completed)
 }
 
 // ConvertOpenAIChatCompletionsResponseToOpenAIResponses converts OpenAI Chat Completions streaming chunks
@@ -248,12 +265,32 @@ func ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx context.Context, 
 	if bytes.Equal(rawJSON, []byte("[DONE]")) {
 		if st.CompletionPending && !st.CompletedEmitted {
 			st.CompletedEmitted = true
-			return [][]byte{buildResponsesCompletedEvent(st, requestForNamespace, func() int { st.Seq++; return st.Seq })}
+			nextSeq := func() int { st.Seq++; return st.Seq }
+			if reason := responsesIncompleteReason(st.FinishReason); reason != "" {
+				return [][]byte{buildResponsesTerminalEvent(st, requestForNamespace, nextSeq, "response.incomplete", "incomplete", reason)}
+			}
+			return [][]byte{buildResponsesTerminalEvent(st, requestForNamespace, nextSeq, "response.completed", "completed", "")}
 		}
 		return [][]byte{}
 	}
 
 	root := gjson.ParseBytes(rawJSON)
+	if errNode := root.Get("error"); errNode.Exists() && errNode.Type != gjson.Null {
+		message := strings.TrimSpace(errNode.Get("message").String())
+		if message == "" {
+			message = strings.TrimSpace(errNode.Raw)
+		}
+		if message == "" {
+			message = string(rawJSON)
+		}
+		failed := []byte(`{"type":"response.failed","sequence_number":0,"response":{"id":"","object":"response","created_at":0,"status":"failed","error":{"code":"upstream_error","message":""}}}`)
+		failed, _ = sjson.SetBytes(failed, "sequence_number", func() int { st.Seq++; return st.Seq }())
+		failed, _ = sjson.SetBytes(failed, "response.id", st.ResponseID)
+		failed, _ = sjson.SetBytes(failed, "response.created_at", st.Created)
+		failed, _ = sjson.SetBytes(failed, "response.error.message", message)
+		st.CompletedEmitted = true
+		return [][]byte{emitRespEvent("response.failed", failed)}
+	}
 	obj := root.Get("object")
 	if obj.Exists() && obj.String() != "" && obj.String() != "chat.completion.chunk" {
 		return [][]byte{}
@@ -586,6 +623,7 @@ func ConvertOpenAIChatCompletionsResponseToOpenAIResponses(ctx context.Context, 
 			// deferred until the terminal [DONE] marker so late usage-only chunks can
 			// still populate response.usage.
 			if fr := choice.Get("finish_reason"); fr.Exists() && fr.String() != "" {
+				st.FinishReason = fr.String()
 				// Emit message done events for all indices that started a message
 				if len(st.MsgItemAdded) > 0 {
 					// sort indices for deterministic order
@@ -875,6 +913,16 @@ func ConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream(_ context.Co
 	}
 	if gjson.GetBytes(outputsWrapper, "arr.#").Int() > 0 {
 		resp, _ = sjson.SetRawBytes(resp, "output", []byte(gjson.GetBytes(outputsWrapper, "arr").Raw))
+	}
+
+	if choices := root.Get("choices"); choices.Exists() && choices.IsArray() {
+		for _, choice := range choices.Array() {
+			if reason := responsesIncompleteReason(choice.Get("finish_reason").String()); reason != "" {
+				resp, _ = sjson.SetBytes(resp, "status", "incomplete")
+				resp, _ = sjson.SetBytes(resp, "incomplete_details.reason", reason)
+				break
+			}
+		}
 	}
 
 	// usage mapping

@@ -263,19 +263,20 @@ func (s *PostgresStore) Save(ctx context.Context, auth *shinwayauth.Auth) (strin
 		if errMarshal != nil {
 			return "", fmt.Errorf("postgres store: marshal metadata: %w", errMarshal)
 		}
+		contentsMatch := false
 		if existing, errRead := os.ReadFile(path); errRead == nil {
-			if jsonEqual(existing, raw) {
-				return path, nil
-			}
+			contentsMatch = jsonEqual(existing, raw)
 		} else if errRead != nil && !errors.Is(errRead, fs.ErrNotExist) {
 			return "", fmt.Errorf("postgres store: read existing metadata: %w", errRead)
 		}
-		tmp := path + ".tmp"
-		if errWrite := os.WriteFile(tmp, raw, 0o600); errWrite != nil {
-			return "", fmt.Errorf("postgres store: write temp auth file: %w", errWrite)
-		}
-		if errRename := os.Rename(tmp, path); errRename != nil {
-			return "", fmt.Errorf("postgres store: rename auth file: %w", errRename)
+		if !contentsMatch {
+			tmp := path + ".tmp"
+			if errWrite := os.WriteFile(tmp, raw, 0o600); errWrite != nil {
+				return "", fmt.Errorf("postgres store: write temp auth file: %w", errWrite)
+			}
+			if errRename := os.Rename(tmp, path); errRename != nil {
+				return "", fmt.Errorf("postgres store: rename auth file: %w", errRename)
+			}
 		}
 	default:
 		return "", fmt.Errorf("postgres store: nothing to persist for %s", auth.ID)

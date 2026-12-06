@@ -57,6 +57,8 @@ type Watcher struct {
 	dispatchCond      *sync.Cond
 	pendingUpdates    map[string]AuthUpdate
 	pendingOrder      []string
+	pendingSeq        map[string]uint64
+	pendingSeqCounter uint64
 	dispatchCancel    context.CancelFunc
 	storePersister    storePersister
 	pluginAuthParser  synthesizer.PluginAuthParser

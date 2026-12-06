@@ -32,6 +32,10 @@ func (h *Host) RegisterExecutors(manager executorManager, modelRegistry modelPro
 	if h == nil || manager == nil {
 		return
 	}
+	h.mu.Lock()
+	h.executorManager = manager
+	h.executorRegistry = modelRegistry
+	h.mu.Unlock()
 
 	snap := h.Snapshot()
 	records := h.activeRecordsFromSnapshot(snap)

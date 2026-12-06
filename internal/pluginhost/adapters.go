@@ -229,6 +229,9 @@ func (h *Host) RegisterModels(ctx context.Context, modelRegistry modelRegistry) 
 	if h == nil || modelRegistry == nil {
 		return
 	}
+	h.mu.Lock()
+	h.registeredModelRegistry = modelRegistry
+	h.mu.Unlock()
 
 	snap := h.Snapshot()
 	records := h.activeRecordsFromSnapshot(snap)

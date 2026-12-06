@@ -34,11 +34,11 @@ func (w *Watcher) start(ctx context.Context) error {
 	}
 	log.Debugf("watching config file: %s", w.configPath)
 
-	if errAddAuthDir := w.watcher.Add(w.authDir); errAddAuthDir != nil {
-		log.Errorf("failed to watch auth directory %s: %v", w.authDir, errAddAuthDir)
+	if errAddAuthDir := w.watcher.Add(w.authDirSnapshot()); errAddAuthDir != nil {
+		log.Errorf("failed to watch auth directory %s: %v", w.authDirSnapshot(), errAddAuthDir)
 		return errAddAuthDir
 	}
-	log.Debugf("watching auth directory: %s", w.authDir)
+	log.Debugf("watching auth directory: %s", w.authDirSnapshot())
 
 	go w.processEvents(ctx)
 
@@ -54,7 +54,7 @@ func (w *Watcher) restoreWatches() {
 	if w == nil || w.watcher == nil {
 		return
 	}
-	for _, path := range []string{w.configPath, w.authDir} {
+	for _, path := range []string{w.configPath, w.authDirSnapshot()} {
 		if strings.TrimSpace(path) == "" {
 			continue
 		}
@@ -88,7 +88,7 @@ func (w *Watcher) handleEvent(event fsnotify.Event) {
 	configOps := fsnotify.Write | fsnotify.Create | fsnotify.Rename
 	normalizedName := w.normalizeAuthPath(event.Name)
 	normalizedConfigPath := w.normalizeAuthPath(w.configPath)
-	normalizedAuthDir := w.normalizeAuthPath(w.authDir)
+	normalizedAuthDir := w.normalizeAuthPath(w.authDirSnapshot())
 	isConfigEvent := normalizedName == normalizedConfigPath && event.Op&configOps != 0
 	authOps := fsnotify.Create | fsnotify.Write | fsnotify.Remove | fsnotify.Rename
 	isAuthJSON := filepath.Dir(normalizedName) == normalizedAuthDir && strings.HasSuffix(normalizedName, ".json") && event.Op&authOps != 0

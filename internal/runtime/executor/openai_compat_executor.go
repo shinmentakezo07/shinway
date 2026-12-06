@@ -22,6 +22,7 @@ import (
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
 	sdktranslator "github.com/shinmentakezo07/shinway/v7/sdk/translator"
 	log "github.com/sirupsen/logrus"
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -547,6 +548,27 @@ func (e *OpenAICompatExecutor) ExecuteStream(ctx context.Context, auth *shinwaya
 
 			if len(bytes.TrimSpace(trimmedLine[len("data:"):])) > 0 {
 				sawDataPayload = true
+			}
+			payload := bytes.TrimSpace(trimmedLine[len("data:"):])
+			if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
+				root := gjson.ParseBytes(payload)
+				if errNode := root.Get("error"); errNode.Exists() && errNode.Type != gjson.Null {
+					msg := strings.TrimSpace(errNode.Get("message").String())
+					if msg == "" {
+						msg = strings.TrimSpace(errNode.Raw)
+					}
+					if msg == "" {
+						msg = string(payload)
+					}
+					streamErr := statusErr{code: http.StatusBadGateway, msg: msg}
+					helps.RecordAPIResponseError(ctx, e.cfg, streamErr)
+					reporter.PublishFailure(ctx, streamErr)
+					select {
+					case out <- shinwayexecutor.StreamChunk{Err: streamErr}:
+					case <-ctx.Done():
+					}
+					return
+				}
 			}
 			// OpenAI-compatible streams must use SSE data lines.
 			chunks := helps.TranslateStreamWithClaudeInputTokens(ctx, to, responseFormat, req.Model, opts.OriginalRequest, translated, bytes.Clone(trimmedLine), &param, claudeInputTokens)

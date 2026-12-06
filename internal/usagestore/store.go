@@ -418,6 +418,7 @@ func (s *Store) migrate() error {
 		}
 	} else if version > schemaVersion {
 		log.Warnf("usagestore: database schema version %d is newer than supported version %d", version, schemaVersion)
+		return nil
 	}
 	if _, err := s.db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, schemaVersion)); err != nil {
 		return fmt.Errorf("usagestore: schema version: %w", err)

@@ -207,12 +207,17 @@ func (w *Watcher) dispatchAuthUpdates(updates []AuthUpdate) {
 	if w.pendingUpdates == nil {
 		w.pendingUpdates = make(map[string]AuthUpdate)
 	}
+	if w.pendingSeq == nil {
+		w.pendingSeq = make(map[string]uint64)
+	}
 	for idx, update := range updates {
 		key := w.authUpdateKey(update, baseTS+int64(idx))
 		if _, exists := w.pendingUpdates[key]; !exists {
 			w.pendingOrder = append(w.pendingOrder, key)
 		}
 		w.pendingUpdates[key] = update
+		w.pendingSeqCounter++
+		w.pendingSeq[key] = w.pendingSeqCounter
 	}
 	if w.dispatchCond != nil {
 		w.dispatchCond.Signal()
@@ -229,7 +234,7 @@ func (w *Watcher) authUpdateKey(update AuthUpdate, ts int64) string {
 
 func (w *Watcher) dispatchLoop(ctx context.Context) {
 	for {
-		batch, keys, ok := w.nextPendingBatch(ctx)
+		batch, keys, seqs, ok := w.nextPendingBatch(ctx)
 		if !ok {
 			return
 		}
@@ -246,30 +251,32 @@ func (w *Watcher) dispatchLoop(ctx context.Context) {
 		}
 		// Only drop the queued updates once the consumer accepted them, so a
 		// temporarily unavailable queue cannot silently discard auth changes.
-		w.ackPendingBatch(keys)
+		w.ackPendingBatch(keys, seqs)
 	}
 }
 
 // nextPendingBatch returns the currently pending updates without removing them.
-func (w *Watcher) nextPendingBatch(ctx context.Context) ([]AuthUpdate, []string, bool) {
+func (w *Watcher) nextPendingBatch(ctx context.Context) ([]AuthUpdate, []string, []uint64, bool) {
 	w.dispatchMu.Lock()
 	defer w.dispatchMu.Unlock()
 	for len(w.pendingOrder) == 0 {
 		if ctx.Err() != nil {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 		w.dispatchCond.Wait()
 		if ctx.Err() != nil {
-			return nil, nil, false
+			return nil, nil, nil, false
 		}
 	}
 	batch := make([]AuthUpdate, 0, len(w.pendingOrder))
 	keys := make([]string, 0, len(w.pendingOrder))
+	seqs := make([]uint64, 0, len(w.pendingOrder))
 	for _, key := range w.pendingOrder {
 		batch = append(batch, w.pendingUpdates[key])
 		keys = append(keys, key)
+		seqs = append(seqs, w.pendingSeq[key])
 	}
-	return batch, keys, true
+	return batch, keys, seqs, true
 }
 
 // deliverBatch sends every update to the queue. It reports false when the
@@ -287,20 +294,21 @@ func (w *Watcher) deliverBatch(ctx context.Context, queue chan<- AuthUpdate, bat
 
 // ackPendingBatch removes the delivered keys, keeping any update that was
 // re-queued while the batch was in flight.
-func (w *Watcher) ackPendingBatch(keys []string) {
+func (w *Watcher) ackPendingBatch(keys []string, seqs []uint64) {
 	w.dispatchMu.Lock()
 	defer w.dispatchMu.Unlock()
+	deliveredSeq := make(map[string]uint64, len(keys))
+	for index, key := range keys {
+		if index < len(seqs) {
+			deliveredSeq[key] = seqs[index]
+		}
+	}
 	remaining := w.pendingOrder[:0]
 	for _, key := range w.pendingOrder {
-		delivered := false
-		for _, acked := range keys {
-			if acked == key {
-				delivered = true
-				break
-			}
-		}
-		if delivered {
+		seq, delivered := deliveredSeq[key]
+		if delivered && w.pendingSeq[key] == seq {
 			delete(w.pendingUpdates, key)
+			delete(w.pendingSeq, key)
 			continue
 		}
 		remaining = append(remaining, key)

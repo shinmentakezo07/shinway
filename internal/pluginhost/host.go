@@ -53,36 +53,39 @@ type pluginLoadResult struct {
 }
 
 type Host struct {
-	applyMu                chan struct{}
-	mu                     sync.Mutex
-	loader                 pluginLoader
-	loaded                 map[string]*loadedPlugin
-	retired                map[string][]*loadedPlugin
-	loading                map[string]*pluginLoadRequest
-	fused                  map[string]string
-	pluginFileVersions     map[string]string
-	activePluginVersions   map[string]string
-	activePluginPaths      map[string]string
-	cleanupFilesPending    bool
-	runtimeConfig          *config.Config
-	authManager            *coreauth.Manager
-	modelExecutor          modelExecutor
-	modelClientIDs         map[string]struct{}
-	executorModelClientIDs map[string]struct{}
-	modelProviders         map[string]string
-	modelRegistrations     map[string]pluginModelRegistration
-	providerModels         map[string][]*registryModelInfo
-	executorProviders      map[string]struct{}
-	accessProviderKeys     map[string]struct{}
-	commandLineFlags       map[string]commandLineFlagRecord
-	commandLineHits        map[string]struct{}
-	managementRoutes       map[string]managementRouteRecord
-	resourceRoutes         map[string]resourceRouteRecord
-	streams                *streamBridge
-	httpStreams            *hostHTTPStreamBridge
-	modelStreams           *modelStreamBridge
-	callbackContexts       *callbackContextRegistry
-	snapshot               atomic.Value
+	applyMu                 chan struct{}
+	mu                      sync.Mutex
+	loader                  pluginLoader
+	loaded                  map[string]*loadedPlugin
+	retired                 map[string][]*loadedPlugin
+	loading                 map[string]*pluginLoadRequest
+	fused                   map[string]string
+	pluginFileVersions      map[string]string
+	activePluginVersions    map[string]string
+	activePluginPaths       map[string]string
+	cleanupFilesPending     bool
+	runtimeConfig           *config.Config
+	authManager             *coreauth.Manager
+	modelExecutor           modelExecutor
+	modelClientIDs          map[string]struct{}
+	executorModelClientIDs  map[string]struct{}
+	modelProviders          map[string]string
+	modelRegistrations      map[string]pluginModelRegistration
+	providerModels          map[string][]*registryModelInfo
+	executorProviders       map[string]struct{}
+	executorManager         executorManager
+	executorRegistry        modelProviderRegistry
+	registeredModelRegistry modelRegistry
+	accessProviderKeys      map[string]struct{}
+	commandLineFlags        map[string]commandLineFlagRecord
+	commandLineHits         map[string]struct{}
+	managementRoutes        map[string]managementRouteRecord
+	resourceRoutes          map[string]resourceRouteRecord
+	streams                 *streamBridge
+	httpStreams             *hostHTTPStreamBridge
+	modelStreams            *modelStreamBridge
+	callbackContexts        *callbackContextRegistry
+	snapshot                atomic.Value
 }
 
 func New() *Host {
@@ -561,6 +564,18 @@ func (h *Host) UnloadPluginContext(ctx context.Context, id string) bool {
 	h.snapshot.Store(&Snapshot{enabled: enabled, records: records})
 	h.mu.Unlock()
 
+	h.mu.Lock()
+	executorManager := h.executorManager
+	executorRegistry := h.executorRegistry
+	modelRegistry := h.registeredModelRegistry
+	h.mu.Unlock()
+	if executorManager != nil {
+		h.RegisterExecutors(executorManager, executorRegistry)
+	}
+	if modelRegistry != nil {
+		h.RegisterModels(context.Background(), modelRegistry)
+	}
+
 	h.refreshThinkingProviders(records)
 	h.RegisterFrontendAuthProviders()
 	for _, target := range targets {
@@ -846,6 +861,9 @@ func validPlugin(plugin pluginapi.Plugin) bool {
 		return false
 	}
 	caps := plugin.Capabilities
+	if caps.Executor != nil && (len(normalizeExecutorFormats(caps.ExecutorInputFormats)) == 0 || len(normalizeExecutorFormats(caps.ExecutorOutputFormats)) == 0) {
+		return false
+	}
 	return caps.ModelRegistrar != nil ||
 		caps.ModelProvider != nil ||
 		caps.AuthProvider != nil ||

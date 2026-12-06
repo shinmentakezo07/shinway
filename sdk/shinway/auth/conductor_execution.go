@@ -508,6 +508,10 @@ func (m *Manager) executeCountMixedOnce(ctx context.Context, providers []string,
 }
 
 func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string, req shinwayexecutor.Request, opts shinwayexecutor.Options, maxRetryCredentials int) (*shinwayexecutor.StreamResult, error) {
+	const (
+		maxHomeStreamDispatchAttempts = 64
+		maxHomeStreamSameAuthAttempts = 8
+	)
 	if len(providers) == 0 {
 		return nil, &Error{Code: "provider_not_found", Message: "no provider supplied"}
 	}
@@ -517,6 +521,9 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 	opts = ensureRequestedModelMetadata(opts, routeModel)
 	homeMode := m.HomeEnabled()
 	homeAuthCount := 1
+	homeAttempts := 0
+	lastHomeAuthID := ""
+	homeAuthRepeats := 0
 	tried := make(map[string]struct{})
 	attempted := make(map[string]struct{})
 	var lastErr error
@@ -559,6 +566,19 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			return nil, &Error{Code: "executor_not_found", Message: "executor not registered"}
 		}
+		if homeMode && selection != nil {
+			homeAttempts++
+			if auth.ID == lastHomeAuthID {
+				homeAuthRepeats++
+			} else {
+				lastHomeAuthID = auth.ID
+				homeAuthRepeats = 1
+			}
+			if homeAttempts > maxHomeStreamDispatchAttempts || homeAuthRepeats > maxHomeStreamSameAuthAttempts {
+				selection.End("repeated_auth")
+				return nil, repeatedHomeAuthError()
+			}
+		}
 
 		entry := logEntryWithRequestID(ctx)
 		debugLogAuthSelection(entry, auth, provider, routeModel)
@@ -596,6 +616,9 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 					return nil, errEnd
 				}
 			}
+			if homeMode {
+				homeAuthCount++
+			}
 			continue
 		}
 		attempted[auth.ID] = struct{}{}
@@ -618,6 +641,9 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 				if errEnd := m.endHomeSelectionBeforeRedispatch(ctx, selection, "prepare_failed"); errEnd != nil {
 					return nil, errEnd
 				}
+			}
+			if homeMode {
+				homeAuthCount++
 			}
 			continue
 		}

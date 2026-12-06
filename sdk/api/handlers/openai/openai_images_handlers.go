@@ -1229,6 +1229,16 @@ func (h *OpenAIAPIHandler) streamRoutedImages(c *gin.Context, imageReq []byte, i
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
+				if errMsg, okPending := handlers.PendingStreamError(errChan); okPending && errMsg != nil {
+					if streamStarted {
+						writeImagesStreamErrorEvent(c, errMsg)
+						flusher.Flush()
+					} else {
+						h.WriteErrorResponse(c, errMsg)
+					}
+					cliCancel(errMsg.Error)
+					return
+				}
 				stopKeepAlive()
 				setImagesSSEHeaders(c)
 				handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
@@ -1283,6 +1293,14 @@ func (h *OpenAIAPIHandler) forwardRawImageStream(ctx context.Context, c *gin.Con
 			errs = nil
 		case chunk, ok := <-data:
 			if !ok {
+				if errMsg, okPending := handlers.PendingStreamError(errs); okPending && errMsg != nil {
+					writeImagesStreamErrorEvent(c, errMsg)
+					if flusher, ok := c.Writer.(http.Flusher); ok {
+						flusher.Flush()
+					}
+					cancel(errMsg.Error)
+					return
+				}
 				cancel(nil)
 				return
 			}
@@ -1357,6 +1375,16 @@ func (h *OpenAIAPIHandler) streamOpenAICompatImages(c *gin.Context, compatReq []
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
+				if errMsg, okPending := handlers.PendingStreamError(errChan); okPending && errMsg != nil {
+					if streamStarted {
+						writeImagesStreamErrorEvent(c, errMsg)
+						flusher.Flush()
+					} else {
+						h.WriteErrorResponse(c, errMsg)
+					}
+					cliCancel(errMsg.Error)
+					return
+				}
 				stopKeepAlive()
 				setImagesSSEHeaders(c)
 				handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
@@ -1794,6 +1822,16 @@ func (h *OpenAIAPIHandler) streamImagesFromResponses(c *gin.Context, responsesRe
 			return
 		case chunk, ok := <-dataChan:
 			if !ok {
+				if errMsg, okPending := handlers.PendingStreamError(errChan); okPending && errMsg != nil {
+					if streamStarted {
+						writeImagesStreamErrorEvent(c, errMsg)
+						flusher.Flush()
+					} else {
+						h.WriteErrorResponse(c, errMsg)
+					}
+					cliCancel(errMsg.Error)
+					return
+				}
 				stopKeepAlive()
 				setImagesSSEHeaders(c)
 				handlers.WriteUpstreamHeaders(c.Writer.Header(), upstreamHeaders)
@@ -1919,6 +1957,11 @@ func (h *OpenAIAPIHandler) forwardImagesStream(ctx context.Context, c *gin.Conte
 			errs = nil
 		case chunk, ok := <-data:
 			if !ok {
+				if errMsg, okPending := handlers.PendingStreamError(errs); okPending && errMsg != nil {
+					emitError(errMsg)
+					cancel(errMsg.Error)
+					return
+				}
 				for _, frame := range acc.Flush() {
 					if processFrame(frame) {
 						cancel(nil)

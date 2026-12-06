@@ -37,6 +37,8 @@ func ReadRequestBody(c *gin.Context) ([]byte, error) {
 	return decoded, nil
 }
 
+const maxDecodedRequestBodyBytes int64 = 64 << 20
+
 func decodeRequestBody(raw []byte, encoding string) ([]byte, error) {
 	parts := strings.Split(encoding, ",")
 	body := raw
@@ -65,9 +67,12 @@ func decodeZstdRequestBody(raw []byte) ([]byte, error) {
 	}
 	defer decoder.Close()
 
-	decoded, err := io.ReadAll(decoder)
+	decoded, err := io.ReadAll(io.LimitReader(decoder, maxDecodedRequestBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode zstd request body: %w", err)
+	}
+	if int64(len(decoded)) > maxDecodedRequestBodyBytes {
+		return nil, fmt.Errorf("decoded request body exceeds %d bytes", maxDecodedRequestBodyBytes)
 	}
 	return decoded, nil
 }

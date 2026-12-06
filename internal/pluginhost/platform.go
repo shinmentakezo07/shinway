@@ -171,6 +171,20 @@ func selectPluginFilesWithCandidates(root string, desiredVersions ...map[string]
 		}
 		selected = append(selected, file)
 	}
+	if len(desired) > 0 {
+		present := make(map[string]struct{}, len(selected))
+		for _, file := range selected {
+			present[file.ID] = struct{}{}
+		}
+		for id, version := range desired {
+			if version == "" {
+				continue
+			}
+			if _, ok := present[id]; !ok {
+				log.Warnf("pluginhost: pinned plugin %q version %q is not available on disk", id, version)
+			}
+		}
+	}
 	return selected, all, nil
 }
 

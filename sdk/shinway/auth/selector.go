@@ -192,6 +192,47 @@ func canonicalModelKey(model string) string {
 	return modelName
 }
 
+// matchingModelStates returns every model state that can answer a lookup.
+// Cooldowns are recorded under the execution model (which may keep a thinking
+// suffix), while the scheduler queries the canonical model name. When the
+// query is canonical, include suffixed variants sharing the same base.
+func matchingModelStates(states map[string]*ModelState, model string) []*ModelState {
+	if len(states) == 0 {
+		return nil
+	}
+	if state, ok := states[model]; ok && state != nil {
+		if canonicalModelKey(model) != strings.TrimSpace(model) {
+			return []*ModelState{state}
+		}
+		matched := []*ModelState{state}
+		base := canonicalModelKey(model)
+		for key, candidate := range states {
+			if key == model || candidate == nil || canonicalModelKey(key) != base {
+				continue
+			}
+			matched = append(matched, candidate)
+		}
+		return matched
+	}
+	base := canonicalModelKey(model)
+	if base == "" {
+		return nil
+	}
+	if base != model {
+		if state, ok := states[base]; ok && state != nil {
+			return []*ModelState{state}
+		}
+	}
+	var matched []*ModelState
+	for key, candidate := range states {
+		if candidate == nil || canonicalModelKey(key) != base {
+			continue
+		}
+		matched = append(matched, candidate)
+	}
+	return matched
+}
+
 func authWebsocketsEnabled(auth *Auth) bool {
 	if auth == nil {
 		return false
@@ -482,18 +523,24 @@ func isAuthBlockedForModel(auth *Auth, model string, now time.Time) (bool, block
 	}
 	if model != "" {
 		if len(auth.ModelStates) > 0 {
-			state, ok := auth.ModelStates[model]
-			if (!ok || state == nil) && model != "" {
-				baseModel := canonicalModelKey(model)
-				if baseModel != "" && baseModel != model {
-					state, ok = auth.ModelStates[baseModel]
+			states := matchingModelStates(auth.ModelStates, model)
+			if len(states) > 0 {
+				var unavailable, quotaExceeded bool
+				var nextRetryAfter, nextRecoverAt time.Time
+				for _, state := range states {
+					if state.Status == StatusDisabled {
+						return true, blockReasonDisabled, time.Time{}
+					}
+					unavailable = unavailable || state.Unavailable
+					quotaExceeded = quotaExceeded || state.Quota.Exceeded
+					if state.NextRetryAfter.After(nextRetryAfter) {
+						nextRetryAfter = state.NextRetryAfter
+					}
+					if state.Quota.NextRecoverAt.After(nextRecoverAt) {
+						nextRecoverAt = state.Quota.NextRecoverAt
+					}
 				}
-			}
-			if ok && state != nil {
-				if state.Status == StatusDisabled {
-					return true, blockReasonDisabled, time.Time{}
-				}
-				return availabilityBlock(state.Unavailable, state.Quota.Exceeded, state.NextRetryAfter, state.Quota.NextRecoverAt, now)
+				return availabilityBlock(unavailable, quotaExceeded, nextRetryAfter, nextRecoverAt, now)
 			}
 			// Auth-level availability can aggregate failures from other models.
 			return false, blockReasonNone, time.Time{}

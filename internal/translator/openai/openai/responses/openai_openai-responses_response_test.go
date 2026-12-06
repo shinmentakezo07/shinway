@@ -959,3 +959,46 @@ func TestConvertOpenAIChatCompletionsResponseToOpenAIResponsesNonStream_Restores
 		t.Fatalf("output input = %q, want pwd; response=%s", got, resp)
 	}
 }
+
+func TestConvertOpenAIChatCompletionsResponseToOpenAIResponses_LengthEmitsIncomplete(t *testing.T) {
+	var param any
+	chunks := []string{
+		`data: {"id":"resp_len","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"hi"},"finish_reason":null}]}`,
+		`data: {"id":"resp_len","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}`,
+		`data: [DONE]`,
+	}
+	var events [][]byte
+	for _, chunk := range chunks {
+		events = append(events, ConvertOpenAIChatCompletionsResponseToOpenAIResponses(context.Background(), "m", nil, nil, []byte(chunk), &param)...)
+	}
+
+	for _, event := range events {
+		name, payload := parseOpenAIResponsesSSEEvent(t, event)
+		if name != "response.incomplete" {
+			continue
+		}
+		if got := payload.Get("response.status").String(); got != "incomplete" {
+			t.Fatalf("status = %q, want incomplete", got)
+		}
+		if got := payload.Get("response.incomplete_details.reason").String(); got != "max_output_tokens" {
+			t.Fatalf("reason = %q, want max_output_tokens", got)
+		}
+		return
+	}
+	t.Fatal("response.incomplete event not emitted for finish_reason=length")
+}
+
+func TestConvertOpenAIChatCompletionsResponseToOpenAIResponses_ErrorEmitsFailed(t *testing.T) {
+	var param any
+	events := ConvertOpenAIChatCompletionsResponseToOpenAIResponses(context.Background(), "m", nil, nil, []byte(`data: {"error":{"message":"boom"}}`), &param)
+	if len(events) != 1 {
+		t.Fatalf("events = %d, want 1", len(events))
+	}
+	name, payload := parseOpenAIResponsesSSEEvent(t, events[0])
+	if name != "response.failed" {
+		t.Fatalf("event = %q, want response.failed", name)
+	}
+	if got := payload.Get("response.error.message").String(); got != "boom" {
+		t.Fatalf("message = %q, want boom", got)
+	}
+}

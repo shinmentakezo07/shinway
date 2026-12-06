@@ -312,19 +312,20 @@ func (s *GitTokenStore) Save(_ context.Context, auth *shinwayauth.Auth) (string,
 		if errMarshal != nil {
 			return "", fmt.Errorf("auth filestore: marshal metadata failed: %w", errMarshal)
 		}
+		contentsMatch := false
 		if existing, errRead := os.ReadFile(path); errRead == nil {
-			if jsonEqual(existing, raw) {
-				return path, nil
-			}
+			contentsMatch = jsonEqual(existing, raw)
 		} else if !os.IsNotExist(errRead) {
 			return "", fmt.Errorf("auth filestore: read existing failed: %w", errRead)
 		}
-		tmp := path + ".tmp"
-		if errWrite := os.WriteFile(tmp, raw, 0o600); errWrite != nil {
-			return "", fmt.Errorf("auth filestore: write temp failed: %w", errWrite)
-		}
-		if errRename := os.Rename(tmp, path); errRename != nil {
-			return "", fmt.Errorf("auth filestore: rename failed: %w", errRename)
+		if !contentsMatch {
+			tmp := path + ".tmp"
+			if errWrite := os.WriteFile(tmp, raw, 0o600); errWrite != nil {
+				return "", fmt.Errorf("auth filestore: write temp failed: %w", errWrite)
+			}
+			if errRename := os.Rename(tmp, path); errRename != nil {
+				return "", fmt.Errorf("auth filestore: rename failed: %w", errRename)
+			}
 		}
 	default:
 		return "", fmt.Errorf("auth filestore: nothing to persist for %s", auth.ID)

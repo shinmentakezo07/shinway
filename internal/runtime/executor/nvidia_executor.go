@@ -34,9 +34,8 @@ const NVIDIAProviderKey = "nvidia"
 //
 // The rewriting happens in a post-translation hook so it runs on the OpenAI-
 // format body regardless of whether the client spoke OpenAI chat completions,
-// Claude messages, Gemini, or Codex responses. The generic inner executor's
-// thinking pass is then disabled (model suffix stripped) so it cannot re-apply
-// a plain reasoning_effort on top of the NVIDIA kwargs.
+// Claude messages, Gemini, or Codex responses. The hook receives the original
+// model name, including any reasoning suffix.
 type NVIDIAExecutor struct {
 	inner *OpenAICompatExecutor
 	cfg   *config.Config
@@ -66,25 +65,12 @@ func (e *NVIDIAExecutor) HttpRequest(ctx context.Context, auth *shinwayauth.Auth
 
 // Execute implements shinwayauth.ProviderExecutor.
 func (e *NVIDIAExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
-	req.Model = e.effectiveModel(req.Model)
 	return e.inner.Execute(ctx, auth, req, opts)
 }
 
 // ExecuteStream implements shinwayauth.ProviderExecutor.
 func (e *NVIDIAExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (*shinwayexecutor.StreamResult, error) {
-	req.Model = e.effectiveModel(req.Model)
 	return e.inner.ExecuteStream(ctx, auth, req, opts)
-}
-
-// effectiveModel strips any reasoning suffix from the requested model. The
-// NVIDIA translate hook has already encoded the intent by the time the inner
-// executor would otherwise re-interpret the suffix, so we hand the inner
-// executor a clean model name and let it simply relay.
-func (e *NVIDIAExecutor) effectiveModel(model string) string {
-	if parsed := thinking.ParseSuffix(model); parsed.HasSuffix {
-		return parsed.ModelName
-	}
-	return model
 }
 
 // translateHook runs on the OpenAI-format body produced by the inner

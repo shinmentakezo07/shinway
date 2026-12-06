@@ -110,3 +110,50 @@ func TestOpenAICompatExecutorAcceptsSSEStream(t *testing.T) {
 		t.Fatal("stream produced no payloads")
 	}
 }
+
+func TestOpenAICompatExecutorSurfacesInBandSSEError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"quota exceeded in stream\"}}\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
+	}))
+	defer server.Close()
+
+	executor := NewOpenAICompatExecutor("test-provider", &config.Config{})
+	auth := &shinwayauth.Auth{
+		ID:       "test-auth",
+		Provider: "test-provider",
+		Attributes: map[string]string{
+			"base_url": server.URL + "/v1",
+			"api_key":  "test-key",
+		},
+	}
+
+	result, err := executor.ExecuteStream(context.Background(), auth, shinwayexecutor.Request{
+		Model:   "gpt-test",
+		Payload: []byte(`{"model":"gpt-test","stream":true,"messages":[{"role":"user","content":"hi"}]}`),
+	}, shinwayexecutor.Options{
+		SourceFormat: sdktranslator.FromString("openai"),
+		Stream:       true,
+	})
+	if err != nil {
+		t.Fatalf("ExecuteStream() error = %v, want a stream result", err)
+	}
+	if result == nil || result.Chunks == nil {
+		t.Fatal("ExecuteStream() returned no chunks")
+	}
+
+	var streamErr error
+	for chunk := range result.Chunks {
+		if chunk.Err != nil {
+			streamErr = chunk.Err
+		}
+	}
+	if streamErr == nil {
+		t.Fatal("stream error = nil, want an in-band SSE error")
+	}
+	if !strings.Contains(streamErr.Error(), "quota exceeded in stream") {
+		t.Fatalf("stream error = %q, want the upstream message", streamErr.Error())
+	}
+}

@@ -531,17 +531,17 @@ func TestStorePreciseTPSHierarchy(t *testing.T) {
 	ctx := context.Background()
 	start := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 	tests := []struct {
-		name     string
-		record   Record
-		want     float64
-		basis    string
+		name   string
+		record Record
+		want   float64
+		basis  string
 	}{
 		{name: "upstream overrides local", record: Record{Generate: true, OutputTokens: 10, LatencyMs: 4000, LatencyNs: 4000000000, UpstreamLatencyNs: 2000000000}, want: 5, basis: "upstream"},
 		{name: "upstream without local", record: Record{Generate: true, OutputTokens: 2, UpstreamLatencyNs: 250000}, want: 8000, basis: "upstream"},
 		{name: "single nanosecond", record: Record{Generate: true, OutputTokens: 1, LatencyNs: 1}, want: 1e9, basis: "end-to-end"},
 		{name: "precise local overrides rounded ms", record: Record{Generate: true, OutputTokens: 3, LatencyMs: 1, LatencyNs: 1500000, UpstreamLatencyNs: -1}, want: 2000, basis: "end-to-end"},
 		{name: "legacy fallback", record: Record{Generate: true, OutputTokens: 3, LatencyMs: 1500, LatencyNs: -1}, want: 2, basis: "end-to-end"},
-		{name: "large ms avoids overflow", record: Record{Generate: true, OutputTokens: 1, LatencyMs: 1 << 62}, want: 1000.0 / float64(1 << 62), basis: "end-to-end"},
+		{name: "large ms avoids overflow", record: Record{Generate: true, OutputTokens: 1, LatencyMs: 1 << 62}, want: 1000.0 / float64(1<<62), basis: "end-to-end"},
 		{name: "failed upstream", record: Record{Generate: true, Failed: true, OutputTokens: 10, UpstreamLatencyNs: 1}},
 		{name: "non-generation upstream", record: Record{OutputTokens: 10, UpstreamLatencyNs: 1}},
 		{name: "zero output upstream", record: Record{Generate: true, UpstreamLatencyNs: 1}},
@@ -625,5 +625,30 @@ func TestRecorderPreciseLatencyPersistenceAndJSON(t *testing.T) {
 		if record.LatencyMs != 0 || record.LatencyNs != 750001 || record.UpstreamLatencyNs != 250000 || record.TPS == nil || *record.TPS != 8000 || record.TPSBasis != "upstream" {
 			t.Errorf("%s record=%+v", name, record)
 		}
+	}
+}
+
+func TestMigrateDoesNotDowngradeNewerSchemaVersion(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dir, defaultDBFileName))
+	if err != nil {
+		t.Fatalf("open DB: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA user_version = 99`); err != nil {
+		t.Fatalf("set user_version: %v", err)
+	}
+
+	store := &Store{db: db, path: filepath.Join(dir, defaultDBFileName)}
+	if err := store.migrate(); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	var version int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatalf("read user_version: %v", err)
+	}
+	if version != 99 {
+		t.Fatalf("user_version = %d, want 99 (must not downgrade)", version)
 	}
 }
