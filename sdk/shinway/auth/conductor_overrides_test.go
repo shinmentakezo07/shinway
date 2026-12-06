@@ -1760,3 +1760,52 @@ func TestManager_RequestScopedNotFoundStopsRetryWithoutSuspendingAuth(t *testing
 		t.Fatalf("expected request-scoped 404 to avoid bad auth model cooldown state, got %#v", state)
 	}
 }
+
+func TestManager_CredentialRetryError_RotatesAccountsWithoutSuspending(t *testing.T) {
+	m := NewManager(nil, nil, nil)
+	executor := &authFallbackExecutor{
+		id: "freepi",
+		executeErrors: map[string]error{
+			"freepi-account-a": shinwayexecutor.NewCredentialRetryError(errors.New("freepi: conversation belongs to another free-pi account")),
+		},
+	}
+	m.RegisterExecutor(executor)
+
+	model := "glm-5.3-flash"
+	first := &Auth{ID: "freepi-account-a", Provider: "freepi"}
+	second := &Auth{ID: "freepi-account-b", Provider: "freepi"}
+	reg := registry.GetGlobalRegistry()
+	reg.RegisterClient(first.ID, "freepi", []*registry.ModelInfo{{ID: model}})
+	reg.RegisterClient(second.ID, "freepi", []*registry.ModelInfo{{ID: model}})
+	t.Cleanup(func() {
+		reg.UnregisterClient(first.ID)
+		reg.UnregisterClient(second.ID)
+	})
+	for _, auth := range []*Auth{first, second} {
+		if _, errRegister := m.Register(context.Background(), auth); errRegister != nil {
+			t.Fatalf("register %s: %v", auth.ID, errRegister)
+		}
+	}
+
+	resp, errExecute := m.Execute(context.Background(), []string{"freepi"}, shinwayexecutor.Request{Model: model}, shinwayexecutor.Options{})
+	if errExecute != nil {
+		t.Fatalf("Execute() error = %v, want success from the second account", errExecute)
+	}
+	if string(resp.Payload) != second.ID {
+		t.Fatalf("Execute() payload = %q, want %q (rotation must skip the refusing account)", string(resp.Payload), second.ID)
+	}
+	if calls := executor.ExecuteCalls(); len(calls) != 2 || calls[0] != first.ID || calls[1] != second.ID {
+		t.Fatalf("execute calls = %v, want [%s %s]", calls, first.ID, second.ID)
+	}
+
+	updated, ok := m.GetByID(first.ID)
+	if !ok || updated == nil {
+		t.Fatal("expected refusing account to stay registered")
+	}
+	if state := updated.ModelStates[model]; state != nil && (state.Unavailable || !state.NextRetryAfter.IsZero()) {
+		t.Fatalf("refusing account must not be cooled down, got %#v", state)
+	}
+	if updated.Failed != 1 {
+		t.Fatalf("refusing account failed count = %d, want 1", updated.Failed)
+	}
+}

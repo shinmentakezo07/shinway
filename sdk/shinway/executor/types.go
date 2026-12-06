@@ -213,3 +213,29 @@ type RequestScopedError interface {
 	error
 	IsRequestScoped() bool
 }
+
+// CredentialRetryError identifies a failure that another credential may serve
+// without the current credential being unhealthy: for example when a request
+// is bound to a different upstream account. Auth managers retry such errors on
+// the next credential but must not cool the failed credential down.
+type CredentialRetryError interface {
+	error
+	IsCredentialRetry() bool
+}
+
+// NewCredentialRetryError wraps err so auth selection rotates to another
+// credential without suspending the one that produced it.
+func NewCredentialRetryError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &credentialRetryError{err: err}
+}
+
+type credentialRetryError struct {
+	err error
+}
+
+func (e *credentialRetryError) Error() string           { return e.err.Error() }
+func (e *credentialRetryError) Unwrap() error           { return e.err }
+func (e *credentialRetryError) IsCredentialRetry() bool { return true }

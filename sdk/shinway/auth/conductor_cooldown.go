@@ -702,6 +702,12 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 	if result.AuthID == "" {
 		return
 	}
+	// A credential-retry failure means another credential may serve the
+	// request; count it but leave this credential's availability untouched.
+	if result.Error != nil && result.Error.Code == credentialRetryErrorCode {
+		m.recordAvailabilityNeutralResult(ctx, result)
+		return
+	}
 
 	shouldResumeModel := false
 	shouldSuspendModel := false
@@ -1155,6 +1161,16 @@ func isRequestScopedError(err error) bool {
 	return ok && requestErr != nil && requestErr.IsRequestScoped()
 }
 
+// isCredentialRetryError reports whether err should be retried on another
+// credential without changing the failed credential's availability.
+func isCredentialRetryError(err error) bool {
+	if err == nil {
+		return false
+	}
+	retryErr, ok := errors.AsType[shinwayexecutor.CredentialRetryError](err)
+	return ok && retryErr != nil && retryErr.IsCredentialRetry()
+}
+
 func resultErrorFromError(err error) *Error {
 	if err == nil {
 		return nil
@@ -1171,6 +1187,9 @@ func resultErrorFromError(err error) *Error {
 	}
 	if isRequestScopedError(err) || isRequestInvalidError(err) {
 		resultErr.Code = requestScopedErrorCode
+	}
+	if isCredentialRetryError(err) {
+		resultErr.Code = credentialRetryErrorCode
 	}
 	return resultErr
 }

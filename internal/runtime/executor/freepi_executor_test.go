@@ -1,11 +1,14 @@
 package executor
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	freepiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
+	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
 )
 
@@ -198,3 +201,40 @@ func TestFreePiReplayChunksForwardsRest(t *testing.T) {
 type errString string
 
 func (e errString) Error() string { return string(e) }
+
+func TestFreePiCanRetryAnyErrorWithinBudget(t *testing.T) {
+	ctx := context.Background()
+	if !freePiCanRetry(ctx, 1) || !freePiCanRetry(ctx, freePiMaxAttempts-1) {
+		t.Fatalf("attempts before the budget must retry")
+	}
+	if freePiCanRetry(ctx, freePiMaxAttempts) {
+		t.Fatalf("attempt budget must stop the loop")
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if freePiCanRetry(cancelled, 1) {
+		t.Fatalf("a cancelled context must not be retried")
+	}
+}
+
+func TestFreePiEarlyStreamError(t *testing.T) {
+	if err := freePiEarlyStreamError([]shinwayexecutor.StreamChunk{{Payload: []byte("ok")}}); err != nil {
+		t.Fatalf("healthy chunks must not report an error, got %v", err)
+	}
+	want := errString("upstream exploded")
+	got := freePiEarlyStreamError([]shinwayexecutor.StreamChunk{{Payload: []byte("partial")}, {Err: want}})
+	if got != want {
+		t.Fatalf("early stream error = %v, want %v", got, want)
+	}
+}
+
+func TestFreePiRefusalErrorRequestsCredentialRotation(t *testing.T) {
+	err := freePiRefusalError(&shinwayauth.Auth{ID: "account-a"})
+	var retryErr shinwayexecutor.CredentialRetryError
+	if !errors.As(err, &retryErr) || !retryErr.IsCredentialRetry() {
+		t.Fatalf("refusal error must request credential rotation, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "account-a") {
+		t.Fatalf("refusal error must name the account, got %v", err)
+	}
+}

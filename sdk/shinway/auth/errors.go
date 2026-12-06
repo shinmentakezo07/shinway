@@ -2,6 +2,10 @@ package auth
 
 const requestScopedErrorCode = "request_scoped"
 
+// credentialRetryErrorCode marks failures retried on another credential
+// without cooling down the credential that produced them.
+const credentialRetryErrorCode = "credential_retry"
+
 // Error describes an authentication related failure in a provider agnostic format.
 type Error struct {
 	// Code is a short machine readable identifier.
