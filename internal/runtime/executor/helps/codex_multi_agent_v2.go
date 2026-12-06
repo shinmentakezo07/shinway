@@ -64,6 +64,7 @@ func TranslateRequestWithAPIKeyModelCompatibility(ctx context.Context, headers h
 	}
 
 	summaryConfig := thinking.ExtractSummaryConfig(payload, from.String())
+	translated = sdktranslator.NormalizeRequestWithPlugins(from, to, model, translated, stream)
 	return thinking.ApplySummaryConfigForModel(translated, to.String(), model, summaryConfig)
 }
 

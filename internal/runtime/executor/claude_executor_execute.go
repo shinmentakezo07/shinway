@@ -11,6 +11,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
 	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+	"github.com/shinmentakezo07/shinway/v7/sdk/shinway/usage"
 	sdktranslator "github.com/shinmentakezo07/shinway/v7/sdk/translator"
 	log "github.com/sirupsen/logrus"
 )
@@ -191,11 +192,17 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, re
 			return resp, errValidate
 		}
 		lines := bytes.Split(data, []byte("\n"))
+		var streamUsage usage.Detail
+		var hasStreamUsage bool
 		for i, line := range lines {
 			if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
-				reporter.Publish(ctx, detail)
+				streamUsage = helps.MergeClaudeStreamUsageDetails(streamUsage, detail)
+				hasStreamUsage = true
 			}
 			lines[i] = restoreClaudeOAuthToolNamesFromStreamLine(line, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
+		}
+		if hasStreamUsage {
+			reporter.Publish(ctx, streamUsage)
 		}
 		data = bytes.Join(lines, []byte("\n"))
 	} else {

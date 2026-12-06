@@ -27,6 +27,7 @@ import (
 const (
 	defaultSidebandAPIBaseURL = "wss://api.openai.com/v1"
 	sessionLifetime           = time.Hour
+	sidebandWriteTimeout      = 30 * time.Second
 )
 
 var (
@@ -577,6 +578,9 @@ func copyWebsocket(destination, source *websocket.Conn) error {
 		messageType, reader, errReader := source.NextReader()
 		if errReader != nil {
 			return errReader
+		}
+		if errDeadline := destination.SetWriteDeadline(time.Now().Add(sidebandWriteTimeout)); errDeadline != nil {
+			return errDeadline
 		}
 		writer, errWriter := destination.NextWriter(messageType)
 		if errWriter != nil {

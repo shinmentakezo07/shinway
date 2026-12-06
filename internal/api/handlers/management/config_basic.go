@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
+	"github.com/shinmentakezo07/shinway/v7/internal/misc"
 	"github.com/shinmentakezo07/shinway/v7/internal/util"
 	sdkconfig "github.com/shinmentakezo07/shinway/v7/sdk/config"
 	log "github.com/sirupsen/logrus"
@@ -28,7 +29,14 @@ func (h *Handler) GetConfig(c *gin.Context) {
 		c.JSON(200, gin.H{})
 		return
 	}
-	c.JSON(200, new(*h.cfg))
+	h.mu.Lock()
+	data, errMarshal := json.Marshal(h.cfg)
+	h.mu.Unlock()
+	if errMarshal != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to encode config"})
+		return
+	}
+	c.Data(http.StatusOK, "application/json; charset=utf-8", data)
 }
 
 type releaseInfo struct {
@@ -93,19 +101,7 @@ func (h *Handler) GetLatestVersion(c *gin.Context) {
 
 func WriteConfig(path string, data []byte) error {
 	data = config.NormalizeCommentIndentation(data)
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
-	if err != nil {
-		return err
-	}
-	if _, errWrite := f.Write(data); errWrite != nil {
-		_ = f.Close()
-		return errWrite
-	}
-	if errSync := f.Sync(); errSync != nil {
-		_ = f.Close()
-		return errSync
-	}
-	return f.Close()
+	return misc.WriteFileAtomic(path, data, 0o600)
 }
 
 func (h *Handler) PutConfigYAML(c *gin.Context) {

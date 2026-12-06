@@ -6,10 +6,12 @@ import (
 )
 
 type muxListener struct {
-	addr    net.Addr
-	connCh  chan net.Conn
-	closeCh chan struct{}
-	once    sync.Once
+	addr     net.Addr
+	connCh   chan net.Conn
+	closeCh  chan struct{}
+	mu       sync.Mutex
+	closed   bool
+	senderWG sync.WaitGroup
 }
 
 func newMuxListener(addr net.Addr, buffer int) *muxListener {
@@ -27,10 +29,21 @@ func (l *muxListener) Put(conn net.Conn) error {
 	if conn == nil {
 		return nil
 	}
-	select {
-	case <-l.closeCh:
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
 		return net.ErrClosed
-	case l.connCh <- conn:
+	}
+	l.senderWG.Add(1)
+	closeCh := l.closeCh
+	connCh := l.connCh
+	l.mu.Unlock()
+	defer l.senderWG.Done()
+
+	select {
+	case <-closeCh:
+		return net.ErrClosed
+	case connCh <- conn:
 		return nil
 	}
 }
@@ -51,10 +64,26 @@ func (l *muxListener) Close() error {
 	if l == nil {
 		return nil
 	}
-	l.once.Do(func() {
-		close(l.closeCh)
-	})
-	return nil
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return nil
+	}
+	l.closed = true
+	close(l.closeCh)
+	l.mu.Unlock()
+
+	l.senderWG.Wait()
+	for {
+		select {
+		case conn := <-l.connCh:
+			if conn != nil {
+				_ = conn.Close()
+			}
+		default:
+			return nil
+		}
+	}
 }
 
 func (l *muxListener) Addr() net.Addr {

@@ -267,9 +267,25 @@ func SetPluginHooks(hooks PluginHooks) {
 	defaultRegistry.SetPluginHooks(hooks)
 }
 
+// NormalizeRequest runs only the plugin request normalizer hooks.
+func (r *Registry) NormalizeRequest(from, to Format, model string, rawJSON []byte, stream bool) []byte {
+	r.mu.RLock()
+	hooks := r.hooks
+	r.mu.RUnlock()
+	if hooks == nil || len(rawJSON) == 0 {
+		return rawJSON
+	}
+	return hooks.NormalizeRequest(context.Background(), from, to, model, rawJSON, stream)
+}
+
 // TranslateRequest is a helper on the default registry.
 func TranslateRequest(from, to Format, model string, rawJSON []byte, stream bool) []byte {
 	return defaultRegistry.TranslateRequest(from, to, model, rawJSON, stream)
+}
+
+// NormalizeRequestWithPlugins applies plugin request normalizers on the default registry.
+func NormalizeRequestWithPlugins(from, to Format, model string, rawJSON []byte, stream bool) []byte {
+	return defaultRegistry.NormalizeRequest(from, to, model, rawJSON, stream)
 }
 
 // HasRequestTransformer inspects the default registry.

@@ -20,17 +20,73 @@ const (
 var errClosed = errors.New("websocket session closed")
 
 type pendingRequest struct {
-	ch        chan Message
-	closeOnce sync.Once
+	mu     sync.Mutex
+	ch     chan Message
+	done   chan struct{}
+	closed bool
+	wg     sync.WaitGroup
+}
+
+// deliver blocks until the message is queued, the request closes, or the
+// consumer exits. Backpressure replaces silent stream-frame drops.
+func (pr *pendingRequest) deliver(msg Message) bool {
+	if pr == nil {
+		return false
+	}
+	pr.mu.Lock()
+	if pr.closed {
+		pr.mu.Unlock()
+		return false
+	}
+	pr.wg.Add(1)
+	pr.mu.Unlock()
+	defer pr.wg.Done()
+	select {
+	case pr.ch <- msg:
+		return true
+	case <-pr.done:
+		return false
+	}
+}
+
+// deliverBestEffort never blocks; cleanup uses it to surface a close cause
+// without waiting on a consumer that may already have stopped reading.
+func (pr *pendingRequest) deliverBestEffort(msg Message) bool {
+	if pr == nil {
+		return false
+	}
+	pr.mu.Lock()
+	if pr.closed {
+		pr.mu.Unlock()
+		return false
+	}
+	pr.wg.Add(1)
+	pr.mu.Unlock()
+	defer pr.wg.Done()
+	select {
+	case pr.ch <- msg:
+		return true
+	case <-pr.done:
+		return false
+	default:
+		return false
+	}
 }
 
 func (pr *pendingRequest) close() {
 	if pr == nil {
 		return
 	}
-	pr.closeOnce.Do(func() {
-		close(pr.ch)
-	})
+	pr.mu.Lock()
+	if pr.closed {
+		pr.mu.Unlock()
+		return
+	}
+	pr.closed = true
+	close(pr.done)
+	pr.mu.Unlock()
+	pr.wg.Wait()
+	close(pr.ch)
 }
 
 type session struct {
@@ -105,10 +161,7 @@ func (s *session) dispatch(msg Message) {
 	}
 	if value, ok := s.pending.Load(msg.ID); ok {
 		req := value.(*pendingRequest)
-		select {
-		case req.ch <- msg:
-		default:
-		}
+		req.deliver(msg)
 		if msg.Type == MessageTypeHTTPResp || msg.Type == MessageTypeError || msg.Type == MessageTypeStreamEnd {
 			if actual, loaded := s.pending.LoadAndDelete(msg.ID); loaded {
 				actual.(*pendingRequest).close()
@@ -142,7 +195,7 @@ func (s *session) request(ctx context.Context, msg Message) (<-chan Message, err
 	if msg.ID == "" {
 		return nil, fmt.Errorf("wsrelay: message id is required")
 	}
-	if _, loaded := s.pending.LoadOrStore(msg.ID, &pendingRequest{ch: make(chan Message, 8)}); loaded {
+	if _, loaded := s.pending.LoadOrStore(msg.ID, &pendingRequest{ch: make(chan Message, 8), done: make(chan struct{})}); loaded {
 		return nil, fmt.Errorf("wsrelay: duplicate message id %s", msg.ID)
 	}
 	value, _ := s.pending.Load(msg.ID)
@@ -172,14 +225,10 @@ func (s *session) cleanup(cause error) {
 		s.pending.Range(func(key, value any) bool {
 			req := value.(*pendingRequest)
 			msg := Message{ID: key.(string), Type: MessageTypeError, Payload: map[string]any{"error": cause.Error()}}
-			select {
-			case req.ch <- msg:
-			default:
-			}
+			req.deliverBestEffort(msg)
 			req.close()
 			return true
 		})
-		s.pending = sync.Map{}
 		_ = s.conn.Close()
 		if s.manager != nil {
 			s.manager.handleSessionClosed(s, cause)

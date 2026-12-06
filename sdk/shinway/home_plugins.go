@@ -202,6 +202,17 @@ func (s *Service) stageHomePluginTasksWithClient(ctx context.Context, cfg *confi
 	return staged, nil
 }
 
+func (s *Service) markHomePluginLoadResults(work *homePluginFinalization) {
+	if s == nil || work == nil {
+		return
+	}
+	for index := range work.statusWork {
+		if errLoad := homeplugins.MarkLoadResults(&work.statusWork[index].report, s.pluginHost); errLoad != nil {
+			log.WithError(errLoad).Warn("home plugins did not all load after config apply")
+		}
+	}
+}
+
 func (s *Service) finalizeHomePluginWork(ctx context.Context, client *home.Client, work *homePluginFinalization) error {
 	if work == nil {
 		return nil

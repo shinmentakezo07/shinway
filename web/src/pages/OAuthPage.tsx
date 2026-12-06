@@ -532,16 +532,17 @@ export function OAuthPage() {
     try {
       if (provider === 'deepai') {
         await oauthApi.submitDeepaiCallback(callbackInput, states[provider]?.state);
+        updateProviderState(provider, {
+          callbackSubmitting: false,
+          callbackStatus: 'success',
+          // DeepAI completes server-side; keep polling so the status poll can
+          // finish the flow, instead of treating the paste as the final word.
+          callbackConsumed: false,
+        });
       } else {
         await oauthApi.submitCallback(provider, redirectUrl);
+        completeProviderAuth(provider);
       }
-      updateProviderState(provider, {
-        callbackSubmitting: false,
-        callbackStatus: 'success',
-        // DeepAI completes server-side; keep polling so the status poll can
-        // finish the flow, instead of treating the paste as the final word.
-        callbackConsumed: provider !== 'deepai',
-      });
       showNotification(t('auth_login.oauth_callback_success'), 'success');
     } catch (err: unknown) {
       const status = getErrorStatus(err);

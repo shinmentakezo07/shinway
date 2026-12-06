@@ -11,7 +11,6 @@ import (
 
 	internalconfig "github.com/shinmentakezo07/shinway/v7/internal/config"
 	"github.com/shinmentakezo07/shinway/v7/internal/home"
-	"github.com/shinmentakezo07/shinway/v7/internal/homeplugins"
 	"github.com/shinmentakezo07/shinway/v7/internal/logging"
 	"github.com/shinmentakezo07/shinway/v7/internal/redisqueue"
 	"github.com/shinmentakezo07/shinway/v7/internal/util"
@@ -173,17 +172,12 @@ func (s *Service) stageHomeOverlayWithClient(ctx context.Context, remoteCfg *con
 	syncCfg.Plugins.StoreAuth = storeAuth
 
 	logHomeConfigChanges(baseCfg, &merged)
-	report, syncKey, didSync, errSync := s.syncHomePluginsWithClient(ctx, &syncCfg, client)
+	report, syncKey, _, errSync := s.syncHomePluginsWithClient(ctx, &syncCfg, client)
 	if errSync != nil {
 		return nil, fmt.Errorf("sync home plugins: %w", errSync)
 	}
 	if errContext := ctx.Err(); errContext != nil {
 		return nil, errContext
-	}
-	if didSync {
-		if errLoad := homeplugins.MarkLoadResults(&report, s.pluginHost); errLoad != nil {
-			return nil, fmt.Errorf("load home plugins: %w", errLoad)
-		}
 	}
 	if strings.TrimSpace(report.Task) != "" {
 		work.syncKey = syncKey
@@ -719,6 +713,7 @@ func (s *Service) runHomeConfigWorkerWithSupervisor(lifetimeCtx, homeCtx context
 		if !s.homeLifetimeActive(homeCtx, lifetimeCtx, generation) || !s.applyConfigRuntime(lifetimeCtx, work.configCommit, true) {
 			return
 		}
+		s.markHomePluginLoadResults(work)
 		if errFinalize := s.finalizeHomePluginWorkUntilDone(lifetimeCtx, homeCtx, generation, client, work, publish); errFinalize != nil {
 			if !errors.Is(errFinalize, context.Canceled) {
 				log.WithError(errFinalize).Warn("home plugin finalization ended")

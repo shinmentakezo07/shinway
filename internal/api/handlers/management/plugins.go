@@ -225,6 +225,7 @@ func (h *Handler) PatchPluginEnabled(c *gin.Context) {
 
 	h.mu.Lock()
 	ensurePluginConfigMap(h.cfg)
+	previous, existed := h.cfg.Plugins.Configs[id]
 	item := h.cfg.Plugins.Configs[id]
 	node := pluginConfigNode(item)
 	setYAMLMappingValue(node, "enabled", boolYAMLNode(*body.Enabled))
@@ -236,6 +237,9 @@ func (h *Handler) PatchPluginEnabled(c *gin.Context) {
 	}
 	h.cfg.Plugins.Configs[id] = updated
 	cfgSnapshot, okSnapshot := h.saveConfigAndSnapshotLocked(c)
+	if !okSnapshot {
+		restorePluginConfigEntry(h.cfg, id, previous, existed)
+	}
 	h.mu.Unlock()
 	if !okSnapshot {
 		return
@@ -243,6 +247,17 @@ func (h *Handler) PatchPluginEnabled(c *gin.Context) {
 
 	h.reloadConfigAfterManagementSaveAsync(c.Request.Context(), cfgSnapshot)
 	c.JSON(http.StatusOK, gin.H{"status": "ok"})
+}
+
+func restorePluginConfigEntry(cfg *config.Config, id string, previous config.PluginInstanceConfig, existed bool) {
+	if cfg == nil {
+		return
+	}
+	if existed {
+		cfg.Plugins.Configs[id] = previous
+		return
+	}
+	delete(cfg.Plugins.Configs, id)
 }
 
 // PutPluginConfig replaces plugins.configs.<id> with the request object.
@@ -269,8 +284,11 @@ func (h *Handler) PutPluginConfig(c *gin.Context) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ensurePluginConfigMap(h.cfg)
+	previous, existed := h.cfg.Plugins.Configs[id]
 	h.cfg.Plugins.Configs[id] = updated
-	h.persistLocked(c)
+	if !h.persistLocked(c) {
+		restorePluginConfigEntry(h.cfg, id, previous, existed)
+	}
 }
 
 // PatchPluginConfig shallow-merges plugins.configs.<id> with the request object.
@@ -287,6 +305,7 @@ func (h *Handler) PatchPluginConfig(c *gin.Context) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	ensurePluginConfigMap(h.cfg)
+	previous, existed := h.cfg.Plugins.Configs[id]
 	node := pluginConfigNode(h.cfg.Plugins.Configs[id])
 	keys := make([]string, 0, len(body))
 	for key := range body {
@@ -312,7 +331,9 @@ func (h *Handler) PatchPluginConfig(c *gin.Context) {
 		return
 	}
 	h.cfg.Plugins.Configs[id] = updated
-	h.persistLocked(c)
+	if !h.persistLocked(c) {
+		restorePluginConfigEntry(h.cfg, id, previous, existed)
+	}
 }
 
 // DeletePlugin removes the selected local plugin file and its saved config.

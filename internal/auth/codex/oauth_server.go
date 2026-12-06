@@ -162,12 +162,28 @@ func (s *OAuthServer) WaitForCallback(timeout time.Duration) (*OAuthResult, erro
 // Parameters:
 //   - w: The HTTP response writer
 //   - r: The HTTP request
+func isLoopbackCallbackRequest(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	host, _, errSplit := net.SplitHostPort(r.RemoteAddr)
+	if errSplit != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	return ip != nil && ip.IsLoopback()
+}
+
 func (s *OAuthServer) handleCallback(w http.ResponseWriter, r *http.Request) {
 	log.Debug("Received OAuth callback")
 
 	// Validate request method
 	if r.Method != http.MethodGet {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !isLoopbackCallbackRequest(r) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 

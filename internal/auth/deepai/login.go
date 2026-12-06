@@ -25,9 +25,10 @@ type LoginSession struct {
 	challenge string
 	client    *Client
 
-	listener net.Listener
-	server   *http.Server
-	once     sync.Once
+	listener   net.Listener
+	server     *http.Server
+	once       sync.Once
+	exchangeMu sync.Mutex
 
 	resultCh chan loginResult
 	doneCh   chan struct{}
@@ -95,6 +96,24 @@ func (s *LoginSession) handleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	if _, err := s.exchangeCode(ctx, code); err != nil {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("Sign-in failed. Return to the console and try again."))
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte("<h2>Signed in to DeepAI Code</h2><p>You can close this tab and return to the console.</p>"))
+}
+
+func (s *LoginSession) exchangeCode(ctx context.Context, code string) (*Credentials, error) {
+	s.exchangeMu.Lock()
+	defer s.exchangeMu.Unlock()
+	select {
+	case <-s.doneCh:
+		return nil, errors.New("deepai: sign-in session is no longer pending")
+	default:
+	}
 	client := s.client
 	if client == nil {
 		client = NewClient(nil, "")
@@ -102,14 +121,10 @@ func (s *LoginSession) handleCallback(w http.ResponseWriter, r *http.Request) {
 	creds, err := client.ExchangeCode(ctx, code, s.Verifier)
 	if err != nil {
 		s.setResult(nil, err)
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte("Sign-in failed. Return to the console and try again."))
-		return
+		return nil, err
 	}
 	s.setResult(creds, nil)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte("<h2>Signed in to DeepAI Code</h2><p>You can close this tab and return to the console.</p>"))
+	return creds, nil
 }
 
 func (s *LoginSession) setResult(creds *Credentials, err error) {
@@ -178,17 +193,9 @@ func (s *LoginSession) SubmitCallback(rawURL string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	client := s.client
-	if client == nil {
-		client = NewClient(nil, "")
+	if _, err := s.exchangeCode(ctx, code); err != nil {
+		return fmt.Errorf("deepai: exchange pasted callback: %w", err)
 	}
-	creds, err := client.ExchangeCode(ctx, code, s.Verifier)
-	if err != nil {
-		err = fmt.Errorf("deepai: exchange pasted callback: %w", err)
-		s.setResult(nil, err)
-		return err
-	}
-	s.setResult(creds, nil)
 	return nil
 }
 

@@ -11,6 +11,7 @@ import (
 	configaccess "github.com/shinmentakezo07/shinway/v7/internal/access/config_access"
 	"github.com/shinmentakezo07/shinway/v7/internal/api"
 	"github.com/shinmentakezo07/shinway/v7/internal/pluginhost"
+	"github.com/shinmentakezo07/shinway/v7/internal/util"
 	"github.com/shinmentakezo07/shinway/v7/internal/watcher"
 	sdkaccess "github.com/shinmentakezo07/shinway/v7/sdk/access"
 	sdkAuth "github.com/shinmentakezo07/shinway/v7/sdk/auth"
@@ -198,6 +199,11 @@ func (b *Builder) Build() (*Service, error) {
 	if errValidate := b.cfg.ValidateCredentialWeights(); errValidate != nil {
 		return nil, fmt.Errorf("shinway: validate credential weights: %w", errValidate)
 	}
+	resolvedAuthDir, errResolveAuthDir := util.ResolveAuthDir(b.cfg.AuthDir)
+	if errResolveAuthDir != nil {
+		return nil, fmt.Errorf("shinway: resolve auth directory: %w", errResolveAuthDir)
+	}
+	b.cfg.AuthDir = resolvedAuthDir
 	b.cfg.NormalizePluginsConfig()
 	if errResolvePluginsDir := b.cfg.ResolvePluginsDir(); errResolvePluginsDir != nil && b.cfg.Plugins.Enabled {
 		return nil, fmt.Errorf("shinway: %w", errResolvePluginsDir)

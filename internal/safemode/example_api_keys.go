@@ -9,6 +9,8 @@ var exampleAPIKeys = map[string]struct{}{
 	"your-api-key-1": {},
 	"your-api-key-2": {},
 	"your-api-key-3": {},
+	// Shipped in config.example.yaml and copied to config.yaml by the Docker image.
+	"123": {},
 }
 
 // ExampleAPIKeys returns configured top-level API keys that still use template values.

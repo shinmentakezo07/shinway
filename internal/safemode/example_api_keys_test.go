@@ -38,6 +38,13 @@ func TestExampleAPIKeysIgnoresSimilarValues(t *testing.T) {
 	}
 }
 
+func TestExampleAPIKeysDetectsShippedDefaultKey(t *testing.T) {
+	got := ExampleAPIKeys([]string{"123", "real-key"})
+	if len(got) != 1 || got[0] != "123" {
+		t.Fatalf("ExampleAPIKeys() = %#v, want [123]", got)
+	}
+}
+
 func TestExampleAPIKeyWarningPageIncludesManagementButton(t *testing.T) {
 	body := ExampleAPIKeyWarningPageHTML([]string{"your-api-key-1"}, "/management.html?safe-mode=configure")
 	for _, want := range []string{"Example API key detected", "your-api-key-1", "Open Management", `href="/management.html?safe-mode=configure"`, "Proxy API endpoints are disabled"} {

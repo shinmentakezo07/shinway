@@ -758,9 +758,48 @@ func ParseClaudeStreamUsage(line []byte) (usage.Detail, bool) {
 	}
 	usageNode := gjson.GetBytes(payload, "usage")
 	if !usageNode.Exists() {
+		usageNode = gjson.GetBytes(payload, "message.usage")
+	}
+	if !usageNode.Exists() {
 		return usage.Detail{}, false
 	}
 	return parseClaudeUsageNode(usageNode), true
+}
+
+// MergeClaudeStreamUsageDetails accumulates split Claude SSE usage, where
+// message_start carries input/cache tokens and message_delta carries output.
+func MergeClaudeStreamUsageDetails(current, next usage.Detail) usage.Detail {
+	if next.InputTokens > 0 {
+		current.InputTokens = next.InputTokens
+	}
+	if next.OutputTokens > 0 {
+		current.OutputTokens = next.OutputTokens
+	}
+	if next.ReasoningTokens > 0 {
+		current.ReasoningTokens = next.ReasoningTokens
+	}
+	if next.CacheReadTokens > 0 {
+		current.CacheReadTokens = next.CacheReadTokens
+	}
+	if next.CacheCreationTokens > 0 {
+		current.CacheCreationTokens = next.CacheCreationTokens
+	}
+	if next.CachedTokens > 0 {
+		current.CachedTokens = next.CachedTokens
+	}
+	if next.ResponseServiceTier != "" {
+		current.ResponseServiceTier = next.ResponseServiceTier
+	}
+	current.TotalTokens = current.InputTokens + current.OutputTokens + current.CacheReadTokens + current.CacheCreationTokens
+	current.TokenBreakdown = usage.NewIndependentTokenBreakdown(
+		current.InputTokens,
+		current.CacheReadTokens,
+		current.CacheCreationTokens,
+		current.OutputTokens,
+		current.ReasoningTokens,
+		current.TotalTokens,
+	)
+	return current
 }
 
 func parseClaudeUsageNode(usageNode gjson.Result) usage.Detail {

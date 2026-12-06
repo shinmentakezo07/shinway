@@ -13,6 +13,7 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
 	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+	"github.com/shinmentakezo07/shinway/v7/sdk/shinway/usage"
 	sdktranslator "github.com/shinmentakezo07/shinway/v7/sdk/translator"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
@@ -230,11 +231,14 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 					return false
 				}
 			}
+			var streamUsage usage.Detail
+			var hasStreamUsage bool
 			for scanner.Scan() {
 				line := scanner.Bytes()
 				helps.AppendAPIResponseChunk(ctx, e.cfg, line)
 				if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
-					reporter.Publish(ctx, detail)
+					streamUsage = helps.MergeClaudeStreamUsageDetails(streamUsage, detail)
+					hasStreamUsage = true
 				}
 				line = restoreClaudeOAuthToolNamesFromStreamLine(line, claudeToolPrefix, auth.ToolPrefixDisabled(), oauthToolNamesReverseMap)
 				line = e.restoreResponseModel(line, req.Model)
@@ -254,6 +258,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 				case out <- shinwayexecutor.StreamChunk{Err: errScan}:
 				case <-ctx.Done():
 				}
+				return
+			}
+			if hasStreamUsage {
+				reporter.Publish(ctx, streamUsage)
 			}
 			return
 		}
@@ -265,6 +273,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 		var param any
 		var eventName string
 		var dataLines [][]byte
+		var streamUsage usage.Detail
+		var hasStreamUsage bool
 		flushEvent := func() bool {
 			if len(dataLines) == 0 {
 				eventName = ""
@@ -321,7 +331,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 				continue
 			}
 			if detail, ok := helps.ParseClaudeStreamUsage(line); ok {
-				reporter.Publish(ctx, detail)
+				streamUsage = helps.MergeClaudeStreamUsageDetails(streamUsage, detail)
+				hasStreamUsage = true
 			}
 			dataLines = append(dataLines, bytes.TrimSpace(trimmed[len("data:"):]))
 		}
@@ -335,6 +346,10 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 			case out <- shinwayexecutor.StreamChunk{Err: errScan}:
 			case <-ctx.Done():
 			}
+			return
+		}
+		if hasStreamUsage {
+			reporter.Publish(ctx, streamUsage)
 		}
 	}()
 	return wrapClaudeThinkingReplayStream(ctx, &shinwayexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, replayScope), nil

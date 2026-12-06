@@ -25,7 +25,10 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
 )
 
-const homeCertificateRequestTimeout = 30 * time.Second
+const (
+	homeCertificateRequestTimeout = 30 * time.Second
+	homeCertificateMaxRESPBulk    = 8 << 20
+)
 
 type homeJWTClaims struct {
 	CertificateID    string `json:"certificate_id"`
@@ -362,8 +365,8 @@ func readRESPBulk(reader *bufio.Reader) ([]byte, error) {
 		if errSize != nil {
 			return nil, errSize
 		}
-		if size < 0 {
-			return nil, fmt.Errorf("home certificate request returned nil")
+		if size < 0 || size > homeCertificateMaxRESPBulk {
+			return nil, fmt.Errorf("home certificate request bulk length %d exceeds limit", size)
 		}
 		payload := make([]byte, size+2)
 		if _, errFull := io.ReadFull(reader, payload); errFull != nil {

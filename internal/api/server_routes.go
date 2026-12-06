@@ -133,8 +133,17 @@ func (s *Server) setupRoutes() {
 		if errStr == "" {
 			errStr = c.Query("error_description")
 		}
-		if state != "" {
-			_, _ = managementHandlers.WriteOAuthCallbackFileForPendingSession(s.cfg.AuthDir, "anthropic", state, code, errStr)
+		if state == "" || (code == "" && errStr == "") {
+			c.String(http.StatusBadRequest, "Invalid OAuth callback: missing state or code")
+			return
+		}
+		if _, errWrite := managementHandlers.WriteOAuthCallbackFileForPendingSession(s.cfg.AuthDir, "anthropic", state, code, errStr); errWrite != nil {
+			c.String(http.StatusBadRequest, "Invalid OAuth callback: unknown or expired state")
+			return
+		}
+		if errStr != "" {
+			c.String(http.StatusBadRequest, "OAuth sign-in was not completed")
+			return
 		}
 		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.String(http.StatusOK, oauthCallbackSuccessHTML)
@@ -147,8 +156,17 @@ func (s *Server) setupRoutes() {
 		if errStr == "" {
 			errStr = c.Query("error_description")
 		}
-		if state != "" {
-			_, _ = managementHandlers.WriteOAuthCallbackFileForPendingSession(s.cfg.AuthDir, "codex", state, code, errStr)
+		if state == "" || (code == "" && errStr == "") {
+			c.String(http.StatusBadRequest, "Invalid OAuth callback: missing state or code")
+			return
+		}
+		if _, errWrite := managementHandlers.WriteOAuthCallbackFileForPendingSession(s.cfg.AuthDir, "codex", state, code, errStr); errWrite != nil {
+			c.String(http.StatusBadRequest, "Invalid OAuth callback: unknown or expired state")
+			return
+		}
+		if errStr != "" {
+			c.String(http.StatusBadRequest, "OAuth sign-in was not completed")
+			return
 		}
 		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.String(http.StatusOK, oauthCallbackSuccessHTML)
@@ -161,8 +179,17 @@ func (s *Server) setupRoutes() {
 		if errStr == "" {
 			errStr = c.Query("error_description")
 		}
-		if state != "" {
-			_, _ = managementHandlers.WriteOAuthCallbackFileForPendingSession(s.cfg.AuthDir, "antigravity", state, code, errStr)
+		if state == "" || (code == "" && errStr == "") {
+			c.String(http.StatusBadRequest, "Invalid OAuth callback: missing state or code")
+			return
+		}
+		if _, errWrite := managementHandlers.WriteOAuthCallbackFileForPendingSession(s.cfg.AuthDir, "antigravity", state, code, errStr); errWrite != nil {
+			c.String(http.StatusBadRequest, "Invalid OAuth callback: unknown or expired state")
+			return
+		}
+		if errStr != "" {
+			c.String(http.StatusBadRequest, "OAuth sign-in was not completed")
+			return
 		}
 		c.Header("Content-Type", "text/html; charset=utf-8")
 		c.String(http.StatusOK, oauthCallbackSuccessHTML)

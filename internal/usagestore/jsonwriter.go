@@ -1,11 +1,13 @@
 package usagestore
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -91,41 +93,91 @@ func (w *JSONWriter) PurgeBefore(_ context.Context, cutoff time.Time) (int64, er
 }
 
 func (w *JSONWriter) rewriteWithoutOlderThan(cutoff time.Time) (int64, error) {
-	data, err := os.ReadFile(w.path)
-	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			return 0, err
+	src, errOpen := os.Open(w.path)
+	if errOpen != nil {
+		if errors.Is(errOpen, os.ErrNotExist) {
+			return 0, nil
 		}
-		data = nil
+		return 0, errOpen
 	}
+	defer src.Close()
+
+	mode := os.FileMode(0o644)
+	if info, errStat := src.Stat(); errStat == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, errCreate := os.CreateTemp(filepath.Dir(w.path), "."+filepath.Base(w.path)+".tmp-*")
+	if errCreate != nil {
+		return 0, errCreate
+	}
+	tmpName := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+	}
+	if errChmod := tmp.Chmod(mode); errChmod != nil {
+		cleanup()
+		return 0, errChmod
+	}
+
+	reader := bufio.NewReaderSize(src, 256<<10)
+	writer := bufio.NewWriterSize(tmp, 256<<10)
 	cutoffMs := cutoff.UnixMilli()
-	kept := make([]byte, 0, len(data))
 	var removed int64
-	for _, line := range bytes.Split(data, []byte{'\n'}) {
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
+	for {
+		line, errRead := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 {
+				keep := true
+				var record Record
+				if errUnmarshal := json.Unmarshal(trimmed, &record); errUnmarshal == nil {
+					if !record.TS.IsZero() && record.TS.UnixMilli() < cutoffMs {
+						removed++
+						keep = false
+					}
+				}
+				if keep {
+					if _, errWrite := writer.Write(line); errWrite != nil {
+						cleanup()
+						return removed, errWrite
+					}
+					if line[len(line)-1] != '\n' {
+						if errWrite := writer.WriteByte('\n'); errWrite != nil {
+							cleanup()
+							return removed, errWrite
+						}
+					}
+				}
+			}
 		}
-		var record Record
-		if err := json.Unmarshal(line, &record); err != nil {
-			// Keep unreadable lines rather than dropping data silently.
-			kept = append(kept, line...)
-			kept = append(kept, '\n')
-			continue
+		if errRead != nil {
+			if errors.Is(errRead, io.EOF) {
+				break
+			}
+			cleanup()
+			return removed, errRead
 		}
-		if !record.TS.IsZero() && record.TS.UnixMilli() < cutoffMs {
-			removed++
-			continue
-		}
-		kept = append(kept, line...)
-		kept = append(kept, '\n')
 	}
-	tmp := w.path + ".tmp"
-	if err := os.WriteFile(tmp, kept, 0o644); err != nil {
-		return removed, err
+	if errFlush := writer.Flush(); errFlush != nil {
+		cleanup()
+		return removed, errFlush
 	}
-	if err := os.Rename(tmp, w.path); err != nil {
-		_ = os.Remove(tmp)
-		return removed, err
+	if errSync := tmp.Sync(); errSync != nil {
+		cleanup()
+		return removed, errSync
+	}
+	if errClose := tmp.Close(); errClose != nil {
+		_ = os.Remove(tmpName)
+		return removed, errClose
+	}
+	if errClose := src.Close(); errClose != nil {
+		_ = os.Remove(tmpName)
+		return removed, errClose
+	}
+	if errRename := os.Rename(tmpName, w.path); errRename != nil {
+		_ = os.Remove(tmpName)
+		return removed, errRename
 	}
 	return removed, nil
 }

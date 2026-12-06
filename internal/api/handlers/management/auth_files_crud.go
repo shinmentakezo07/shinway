@@ -143,6 +143,7 @@ func (h *Handler) DeleteAuthFile(c *gin.Context) {
 			return
 		}
 		deleted := 0
+		failures := make(map[string]string)
 		for _, e := range entries {
 			if e.IsDir() {
 				continue
@@ -157,14 +158,22 @@ func (h *Handler) DeleteAuthFile(c *gin.Context) {
 					full = abs
 				}
 			}
-			if err = os.Remove(full); err == nil {
-				if errDel := h.deleteTokenRecord(ctx, full); errDel != nil {
-					c.JSON(500, gin.H{"error": errDel.Error()})
-					return
+			if errRemove := os.Remove(full); errRemove != nil {
+				if !os.IsNotExist(errRemove) {
+					failures[name] = errRemove.Error()
 				}
-				deleted++
-				h.removeAuth(ctx, full)
+				continue
 			}
+			if errDel := h.deleteTokenRecord(ctx, full); errDel != nil {
+				c.JSON(500, gin.H{"error": errDel.Error()})
+				return
+			}
+			deleted++
+			h.removeAuth(ctx, full)
+		}
+		if len(failures) > 0 {
+			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "deleted": deleted, "errors": failures})
+			return
 		}
 		c.JSON(200, gin.H{"status": "ok", "deleted": deleted})
 		return
@@ -270,10 +279,16 @@ func (h *Handler) writeAuthFile(ctx context.Context, name string, data []byte) e
 	if err != nil {
 		return err
 	}
+	previous, errReadPrevious := os.ReadFile(dst)
 	if errWrite := misc.WriteFileAtomic(dst, data, 0o600); errWrite != nil {
 		return fmt.Errorf("failed to write file: %w", errWrite)
 	}
 	if err := h.upsertAuthRecord(ctx, auth); err != nil {
+		if errReadPrevious == nil {
+			_ = misc.WriteFileAtomic(dst, previous, 0o600)
+		} else {
+			_ = os.Remove(dst)
+		}
 		return err
 	}
 	return nil
