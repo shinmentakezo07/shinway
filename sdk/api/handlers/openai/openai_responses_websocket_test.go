@@ -476,6 +476,87 @@ func TestForwardResponsesWebsocketMirrorsMappedMessageTooBig(t *testing.T) {
 	}
 }
 
+func TestForwardResponsesWebsocketSurfacesPendingUpstreamErrorOnDataClose(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	serverErrCh := make(chan error, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := responsesWebsocketUpgrader.Upgrade(w, r, nil)
+		if err != nil {
+			serverErrCh <- err
+			return
+		}
+		defer func() { _ = conn.Close() }()
+
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = r
+		h := NewOpenAIResponsesAPIHandler(handlers.NewBaseAPIHandlers(&sdkconfig.SDKConfig{}, nil))
+		writer := newResponsesWebsocketWriter(conn)
+		// The producer buffers the terminal error before closing the data
+		// channel, so both select cases are ready; whichever the runtime picks,
+		// the real upstream failure must reach the client, not a synthetic 408.
+		const iterations = 20
+		for i := 0; i < iterations; i++ {
+			data := make(chan []byte)
+			close(data)
+			errCh := make(chan *interfaces.ErrorMessage, 1)
+			errCh <- &interfaces.ErrorMessage{
+				StatusCode: http.StatusTooManyRequests,
+				Error:      fmt.Errorf("upstream rate limited"),
+			}
+			_, _, _, errMsg, errForward := h.forwardResponsesWebsocket(
+				ctx,
+				writer,
+				func(...interface{}) {},
+				data,
+				errCh,
+				newInMemoryWebsocketTimelineLog(),
+				"session-1",
+			)
+			if errMsg == nil || errMsg.StatusCode != http.StatusTooManyRequests {
+				serverErrCh <- fmt.Errorf("iteration %d: error message = %#v, want status %d", i, errMsg, http.StatusTooManyRequests)
+				return
+			}
+			if errForward != nil {
+				serverErrCh <- fmt.Errorf("iteration %d: forward error = %v, want nil", i, errForward)
+				return
+			}
+		}
+		serverErrCh <- nil
+	}))
+	defer server.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(server.URL, "http")
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial websocket: %v", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	const iterations = 20
+	for i := 0; i < iterations; i++ {
+		if err = conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatalf("set read deadline: %v", err)
+		}
+		_, payload, err := conn.ReadMessage()
+		if err != nil {
+			t.Fatalf("iteration %d: read message: %v", i, err)
+		}
+		if !bytes.Contains(payload, []byte(`"status":429`)) {
+			t.Fatalf("iteration %d: payload = %s, want status 429 error event", i, payload)
+		}
+	}
+
+	select {
+	case err := <-serverErrCh:
+		if err != nil {
+			t.Fatalf("server error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("server did not finish")
+	}
+}
+
 type websocketCaptureExecutor struct {
 	streamCalls int
 	payloads    [][]byte
