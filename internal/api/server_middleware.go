@@ -5,10 +5,8 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shinmentakezo07/shinway/v7/internal/config"
 	"github.com/shinmentakezo07/shinway/v7/internal/home"
 	"github.com/shinmentakezo07/shinway/v7/internal/logging"
-	"github.com/shinmentakezo07/shinway/v7/internal/safemode"
 	sdkaccess "github.com/shinmentakezo07/shinway/v7/sdk/access"
 	log "github.com/sirupsen/logrus"
 )
@@ -26,11 +24,6 @@ var corsExposedResponseHeaders = []string{
 }
 
 var corsExposedResponseHeadersJoined = strings.Join(corsExposedResponseHeaders, ", ")
-
-const (
-	exampleAPIKeyManagementPath = "/management.html"
-	exampleAPIKeyManagementURL  = "/management.html?safe-mode=configure"
-)
 
 func (s *Server) homeHeartbeatMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -51,71 +44,6 @@ func (s *Server) homeHeartbeatMiddleware() gin.HandlerFunc {
 			return
 		}
 		c.Next()
-	}
-}
-
-func (s *Server) exampleAPIKeySafeModeRequired(cfg *config.Config) bool {
-	return s != nil && s.exampleAPIKeySafeModeEnabled && cfg != nil && safemode.HasExampleAPIKeys(cfg.APIKeys)
-}
-
-func (s *Server) exampleAPIKeySafeModeMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if s == nil || !s.exampleAPIKeySafeModeActive.Load() || c == nil || c.Request == nil || c.Request.URL == nil {
-			c.Next()
-			return
-		}
-
-		path := c.Request.URL.Path
-		if path == exampleAPIKeyManagementPath && c.Query("safe-mode") == "configure" {
-			c.Next()
-			return
-		}
-		if (path == "/" || path == exampleAPIKeyManagementPath) && (c.Request.Method == http.MethodGet || c.Request.Method == http.MethodHead) {
-			s.serveExampleAPIKeyWarningPage(c)
-			return
-		}
-		if !isExampleAPIKeySafeModeProxyPath(path) {
-			c.Next()
-			return
-		}
-
-		c.Header("X-CPA-SAFE-MODE", "example-api-key")
-		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
-			"error":   "unsafe_example_api_key",
-			"message": "Proxy API endpoints are disabled because api-keys contains template values. Open /management.html?safe-mode=configure, update api-keys in Management, then retry.",
-		})
-	}
-}
-
-func (s *Server) serveExampleAPIKeyWarningPage(c *gin.Context) {
-	cfg := s.cfg
-	var keys []string
-	if cfg != nil {
-		keys = safemode.ExampleAPIKeys(cfg.APIKeys)
-	}
-	c.Header("Content-Type", "text/html; charset=utf-8")
-	c.Header("Cache-Control", "no-store")
-	if c.Request.Method == http.MethodHead {
-		c.Status(http.StatusOK)
-		c.Abort()
-		return
-	}
-	c.String(http.StatusOK, safemode.ExampleAPIKeyWarningPageHTML(keys, exampleAPIKeyManagementURL))
-	c.Abort()
-}
-
-func isExampleAPIKeySafeModeProxyPath(path string) bool {
-	switch {
-	case path == "/v1" || strings.HasPrefix(path, "/v1/"):
-		return true
-	case path == "/v1beta" || strings.HasPrefix(path, "/v1beta/"):
-		return true
-	case path == "/openai/v1" || strings.HasPrefix(path, "/openai/v1/"):
-		return true
-	case path == "/backend-api/codex" || strings.HasPrefix(path, "/backend-api/codex/"):
-		return true
-	default:
-		return false
 	}
 }
 

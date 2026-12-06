@@ -30,7 +30,6 @@ import (
 	"github.com/shinmentakezo07/shinway/v7/internal/pluginhost"
 	"github.com/shinmentakezo07/shinway/v7/internal/redisqueue"
 	"github.com/shinmentakezo07/shinway/v7/internal/registry"
-	"github.com/shinmentakezo07/shinway/v7/internal/safemode"
 	"github.com/shinmentakezo07/shinway/v7/internal/store"
 	_ "github.com/shinmentakezo07/shinway/v7/internal/translator"
 	"github.com/shinmentakezo07/shinway/v7/internal/tui"
@@ -55,16 +54,6 @@ func init() {
 	buildinfo.Version = Version
 	buildinfo.Commit = Commit
 	buildinfo.BuildDate = BuildDate
-}
-
-func shouldEnableExampleAPIKeySafeMode(cfg *config.Config, commandMode, tuiMode, standalone, cloudConfigMissing, homeMode bool) bool {
-	if cfg == nil || commandMode || homeMode || cloudConfigMissing {
-		return false
-	}
-	if tuiMode && !standalone {
-		return false
-	}
-	return safemode.HasExampleAPIKeys(cfg.APIKeys)
 }
 
 // main is the entry point of the application.
@@ -623,16 +612,7 @@ func main() {
 		CallbackPort: oauthCallbackPort,
 	}
 
-	commandMode := vertexImport != "" || antigravityLogin || codexLogin || codexDeviceLogin || claudeLogin || kimiLogin || xaiLogin
-	cloudConfigMissing := isCloudDeploy && !configFileExists
-	homeMode := configLoadedFromHome || (cfg != nil && cfg.Home.Enabled)
-	exampleAPIKeySafeMode := shouldEnableExampleAPIKeySafeMode(cfg, commandMode, tuiMode, standalone, cloudConfigMissing, homeMode)
 	serverOptions := []api.ServerOption(nil)
-	if exampleAPIKeySafeMode {
-		matches := safemode.ExampleAPIKeys(cfg.APIKeys)
-		log.WithField("api_keys", strings.Join(matches, ",")).Error("unsafe example API key configured; proxy API endpoints disabled until api-keys is updated")
-		serverOptions = append(serverOptions, api.WithExampleAPIKeySafeMode())
-	}
 
 	// Register the shared token store once so all components use the same persistence backend.
 	if usePostgresStore {

@@ -28,7 +28,6 @@ type serverOptionConfig struct {
 	pluginHost            *pluginhost.Host
 	configReloadHook      func(context.Context, *config.Config)
 	authModelsRefreshHook func(context.Context, *auth.Auth, bool) []*registry.ModelInfo
-	exampleAPIKeySafeMode bool
 }
 
 // ServerOption customises HTTP server construction.
@@ -135,12 +134,5 @@ func WithAuthModelsRefreshHook(hook func(context.Context, *auth.Auth, bool) []*r
 func WithConfigReloadHook(hook func(context.Context, *config.Config)) ServerOption {
 	return func(cfg *serverOptionConfig) {
 		cfg.configReloadHook = hook
-	}
-}
-
-// WithExampleAPIKeySafeMode blocks proxy API endpoints while template API keys remain configured.
-func WithExampleAPIKeySafeMode() ServerOption {
-	return func(cfg *serverOptionConfig) {
-		cfg.exampleAPIKeySafeMode = true
 	}
 }
