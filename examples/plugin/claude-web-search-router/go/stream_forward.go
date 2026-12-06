@@ -149,7 +149,28 @@ func hostModelStreamForwardClaude(ctx context.Context, hostCallbackID, execModel
 	}
 	defer func() { _ = closeHostModelStream(resp.StreamID) }()
 
-	firstPayload := true
+	// detectionBuf accumulates the start of the stream across multiple reads
+	// so the OpenAI-Responses-SSE check below isn't fooled by a provider that
+	// splits the first SSE event (e.g. "event: response.created") across more
+	// than one read. Detection stops once the buffer holds a full SSE event
+	// (a "\n\n" delimiter) or hits detectionBufLimit, whichever comes first;
+	// pending chunks are held back until that decision is made so a detected
+	// mismatch can still abort before anything reaches the client.
+	const detectionBufLimit = 4096
+	var detectionBuf []byte
+	detectionDone := false
+	var pending [][]byte
+
+	flushPending := func() error {
+		for _, p := range pending {
+			if errEmit := emitPluginStreamChunk(pluginStreamID, p); errEmit != nil {
+				return errEmit
+			}
+		}
+		pending = nil
+		return nil
+	}
+
 	for {
 		chunkRaw, errRead := callHost(pluginabi.MethodHostModelStreamRead, pluginapi.HostModelStreamReadRequest{StreamID: resp.StreamID})
 		if errRead != nil {
@@ -164,16 +185,32 @@ func hostModelStreamForwardClaude(ctx context.Context, hostCallbackID, execModel
 			return code, fmt.Errorf("%s", chunk.Error)
 		}
 		if len(chunk.Payload) > 0 {
-			if firstPayload && looksLikeOpenAIResponsesSSE(chunk.Payload) {
-				return 0, fmt.Errorf("host model stream returned OpenAI Responses SSE instead of Claude Messages SSE")
-			}
-			firstPayload = false
-			if errEmit := emitPluginStreamChunk(pluginStreamID, bytes.Clone(chunk.Payload)); errEmit != nil {
-				return 0, errEmit
+			if !detectionDone {
+				payload := bytes.Clone(chunk.Payload)
+				detectionBuf = append(detectionBuf, payload...)
+				pending = append(pending, payload)
+				if looksLikeOpenAIResponsesSSE(detectionBuf) {
+					return 0, fmt.Errorf("host model stream returned OpenAI Responses SSE instead of Claude Messages SSE")
+				}
+				if bytes.Contains(detectionBuf, []byte("\n\n")) || len(detectionBuf) >= detectionBufLimit {
+					detectionDone = true
+					if errFlush := flushPending(); errFlush != nil {
+						return 0, errFlush
+					}
+				}
+			} else {
+				if errEmit := emitPluginStreamChunk(pluginStreamID, bytes.Clone(chunk.Payload)); errEmit != nil {
+					return 0, errEmit
+				}
 			}
 		}
 		if chunk.Done {
 			break
+		}
+	}
+	if !detectionDone {
+		if errFlush := flushPending(); errFlush != nil {
+			return 0, errFlush
 		}
 	}
 	return http.StatusOK, nil
