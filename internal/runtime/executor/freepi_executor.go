@@ -572,16 +572,21 @@ func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 
 // PrepareRequest injects Free Pi credentials into the outgoing HTTP request.
 func (e *FreePiExecutor) PrepareRequest(req *http.Request, auth *shinwayauth.Auth) error {
+	if req != nil {
+		e.ensureVersion(req.Context(), auth)
+	}
 	return e.compat.PrepareRequest(req, e.prepareAuth(auth))
 }
 
 // HttpRequest injects Free Pi credentials into the request and executes it.
 func (e *FreePiExecutor) HttpRequest(ctx context.Context, auth *shinwayauth.Auth, req *http.Request) (*http.Response, error) {
+	e.ensureVersion(ctx, auth)
 	return e.compat.HttpRequest(ctx, e.prepareAuth(auth), req)
 }
 
 // CountTokens returns the token count for the given request.
 func (e *FreePiExecutor) CountTokens(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
+	e.ensureVersion(ctx, auth)
 	return e.compat.CountTokens(ctx, e.prepareAuth(auth), req, opts)
 }
 

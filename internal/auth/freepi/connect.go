@@ -36,6 +36,9 @@ type ConnectFlow struct {
 // StartConnectFlow starts the browser sign-in flow, the default login method of
 // free-pi-cli >= 0.6.28 (POST /auth/connect/start).
 func (a *FreePiAuth) StartConnectFlow(ctx context.Context) (*ConnectFlow, error) {
+	if a.deviceClient != nil {
+		EnsureClientVersion(ctx, a.deviceClient.httpClient)
+	}
 	payload, err := json.Marshal(map[string]any{
 		"consent_version": freePiConsentVersion,
 		"client": map[string]string{

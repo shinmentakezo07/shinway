@@ -70,6 +70,26 @@ func TestNormalizeModelIDMapsStatsID(t *testing.T) {
 	}
 }
 
+func TestNoteRequiredVersionFromBodyAdoptsKnownLatest(t *testing.T) {
+	versionMu.Lock()
+	versionValue = "0.6.19"
+	versionMin, versionLatest = "", "0.6.45"
+	versionChecked = time.Time{}
+	versionMu.Unlock()
+	defer func() {
+		versionMu.Lock()
+		versionLatest = ""
+		versionMu.Unlock()
+	}()
+
+	if !NoteRequiredVersionFromBody(`{"message":"below the required minimum (0.6.28)"}`) {
+		t.Fatal("expected version bump")
+	}
+	if got := ClientVersion(); got != "0.6.45" {
+		t.Fatalf("client version = %q, want 0.6.45 (known latest beats minimum)", got)
+	}
+}
+
 func TestNoteRequiredVersionFromBody(t *testing.T) {
 	versionMu.Lock()
 	versionValue = "0.6.19"

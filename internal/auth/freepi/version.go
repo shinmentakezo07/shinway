@@ -27,7 +27,8 @@ import (
 
 const (
 	// FallbackClientVersion is used until /client-version answers.
-	FallbackClientVersion = "0.6.19"
+	// Upstream currently publishes min=0.6.28 latest=0.6.45.
+	FallbackClientVersion = "0.6.45"
 	// VersionCheckTTL bounds how often /client-version is re-read.
 	VersionCheckTTL = 10 * time.Minute
 	// versionFetchTimeout bounds a single /client-version fetch.
@@ -193,12 +194,18 @@ func NoteRequiredVersionFromBody(body string) bool {
 	if current == "" {
 		current = FallbackClientVersion
 	}
-	if CompareVersions(required, current) <= 0 {
+	target := required
+	if versionLatest != "" && CompareVersions(versionLatest, target) > 0 {
+		target = versionLatest
+	}
+	if CompareVersions(target, current) <= 0 {
 		return false
 	}
-	log.Warnf("freepi: upstream requires a newer client version: %s -> %s", current, required)
-	versionValue = required
-	versionMin = required
+	log.Warnf("freepi: upstream requires a newer client version: %s -> %s", current, target)
+	versionValue = target
+	if CompareVersions(required, versionMin) > 0 {
+		versionMin = required
+	}
 	return true
 }
 
