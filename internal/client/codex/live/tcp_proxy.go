@@ -15,6 +15,7 @@ import (
 	"github.com/pion/ice/v4"
 	"github.com/pion/sdp/v3"
 	"github.com/pion/stun/v3"
+	"github.com/shinmentakezo07/shinway/v7/sdk/proxyutil"
 	log "github.com/sirupsen/logrus"
 	"golang.org/x/net/proxy"
 )
@@ -541,6 +542,12 @@ func writeAll(writer io.Writer, data []byte) error {
 
 func proxyScheme(rawProxyURL string) string {
 	trimmed := strings.TrimSpace(rawProxyURL)
+	if trimmed == "" {
+		return "proxy"
+	}
+	if setting, errParse := proxyutil.Parse(trimmed); errParse == nil && setting.Mode == proxyutil.ModeProxy && setting.URL != nil {
+		return strings.ToLower(setting.URL.Scheme)
+	}
 	if index := strings.Index(trimmed, "://"); index > 0 {
 		return strings.ToLower(trimmed[:index])
 	}

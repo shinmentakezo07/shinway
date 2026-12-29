@@ -435,9 +435,9 @@ nonstream-keepalive-interval: 0
 #                          # for plain requests on models without an explicit thinking intent.
 #                          # Set to false to opt out of the auto-think default.
 
-# OpenCode Zen API keys (https://opencode.ai/zen)
+# OpenCode Zen API keys (https://opencode.ai)
 # Curated OpenAI-compatible gateway from the OpenCode team. Chat completions are
-# served at https://opencode.ai/zen/v1/chat/completions; get an API key from
+# served at https://opencode.ai/inference/openai/v1/chat/completions; get an API key from
 # https://opencode.ai/auth. Multiple entries round-robin automatically; use
 # "weight" for weighted selection. Model IDs use the plain upstream names
 # (e.g. "glm-5.3", "deepseek-v4-pro", "kimi-k3").
@@ -449,7 +449,7 @@ nonstream-keepalive-interval: 0
 #     weight: 5 # optional: weighted-round-robin share; omitted defaults to 1; maximum 1,000,000
 #     prefix: "zen" # optional: require calls like "zen/glm-5.3" to target this credential
 #     disable-cooling: false # optional: per-auth override for auth/model cooldown scheduling
-#     base-url: "https://opencode.ai/zen/v1" # optional; defaults to the hosted Zen endpoint
+#     base-url: "https://opencode.ai/inference/openai/v1" # optional; defaults to the hosted Zen endpoint
 #     headers:
 #       X-Custom-Header: "custom-value"
 #     proxy-url: "socks5://proxy.example.com:1080"

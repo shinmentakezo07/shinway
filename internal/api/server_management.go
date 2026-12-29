@@ -65,6 +65,18 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.PATCH("/proxy-url", s.mgmt.PutProxyURL)
 		mgmt.DELETE("/proxy-url", s.mgmt.DeleteProxyURL)
 
+		mgmt.GET("/warp/status", s.mgmt.GetWarpStatus)
+		mgmt.POST("/warp/test", s.mgmt.TestWarp)
+		mgmt.PUT("/warp", s.mgmt.PutWarp)
+		mgmt.PATCH("/warp", s.mgmt.PutWarp)
+		mgmt.POST("/warp/sidecar/start", s.mgmt.StartWarpSidecar)
+		mgmt.POST("/warp/sidecar/stop", s.mgmt.StopWarpSidecar)
+		mgmt.POST("/warp/sidecar/restart", s.mgmt.RestartWarpSidecar)
+
+		mgmt.GET("/opencode/status", s.mgmt.GetOpenCodeStatus)
+		mgmt.GET("/opencode/models", s.mgmt.GetOpenCodeModels)
+		mgmt.POST("/opencode/auto-setup", s.mgmt.AutoSetupOpenCode)
+
 		mgmt.POST("/api-call", s.mgmt.APICall)
 
 		mgmt.GET("/quota-exceeded/switch-project", s.mgmt.GetSwitchProject)

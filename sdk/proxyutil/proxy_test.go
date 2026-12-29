@@ -74,10 +74,13 @@ func TestParseWarpEndpoint(t *testing.T) {
 	}{
 		{name: "shorthand", input: "warp", want: "socks5://127.0.0.1:40000"},
 		{name: "shorthand uppercase", input: "WARP", want: "socks5://127.0.0.1:40000"},
+		{name: "shorthand padded", input: "  warp  ", want: "socks5://127.0.0.1:40000"},
 		{name: "custom port", input: "warp://127.0.0.1:40001", want: "socks5://127.0.0.1:40001"},
 		{name: "default port", input: "warp://127.0.0.1", want: "socks5://127.0.0.1:40000"},
 		{name: "empty host", input: "warp://", want: "socks5://127.0.0.1:40000"},
 		{name: "remote host", input: "warp://warp:40000", want: "socks5://warp:40000"},
+		{name: "uppercase scheme", input: "WARP://127.0.0.1:1080", want: "socks5://127.0.0.1:1080"},
+		{name: "ipv6 host", input: "warp://[::1]:1080", want: "socks5://[::1]:1080"},
 	}
 
 	for _, tt := range tests {
@@ -99,6 +102,29 @@ func TestParseWarpEndpoint(t *testing.T) {
 				t.Fatalf("URL = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestIsWarp(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input string
+		want  bool
+	}{
+		{input: "warp", want: true},
+		{input: " WARP ", want: true},
+		{input: "warp://127.0.0.1:1080", want: true},
+		{input: "WARP://host:1080", want: true},
+		{input: "socks5://127.0.0.1:1080", want: false},
+		{input: "direct", want: false},
+		{input: "", want: false},
+	}
+
+	for _, tt := range tests {
+		if got := IsWarp(tt.input); got != tt.want {
+			t.Fatalf("IsWarp(%q) = %v, want %v", tt.input, got, tt.want)
+		}
 	}
 }
 

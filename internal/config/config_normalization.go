@@ -145,7 +145,8 @@ func (cfg *Config) SanitizeXAIKeys() {
 const NVIDIAProviderBaseURL = "https://integrate.api.nvidia.com/v1"
 
 // ZenProviderBaseURL is the canonical OpenAI-compatible base URL for OpenCode Zen.
-const ZenProviderBaseURL = "https://opencode.ai/zen/v1"
+// It is the current v2 /inference lane advertised by the OpenCode catalog.
+const ZenProviderBaseURL = "https://opencode.ai/inference/openai/v1"
 
 // TokenRouterProviderBaseURL is the canonical OpenAI-compatible base URL for TokenRouter.
 const TokenRouterProviderBaseURL = "https://api.tokenrouter.com/v1"
@@ -177,12 +178,21 @@ func (cfg *Config) SanitizeZenKeys() {
 		return
 	}
 	for i := range cfg.ZenKey {
-		cfg.ZenKey[i].BaseURL = strings.TrimSpace(cfg.ZenKey[i].BaseURL)
-		if cfg.ZenKey[i].BaseURL == "" {
-			cfg.ZenKey[i].BaseURL = ZenProviderBaseURL
-		}
+		cfg.ZenKey[i].BaseURL = normalizeZenBaseURL(cfg.ZenKey[i].BaseURL)
 	}
 	cfg.ZenKey = sanitizeCodexKeyEntries(cfg.ZenKey)
+}
+
+// normalizeZenBaseURL maps the retired v1 /zen origins to the current v2
+// /inference origin and defaults empty values.
+func normalizeZenBaseURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	switch strings.ToLower(trimmed) {
+	case "", "https://opencode.ai/zen", "https://opencode.ai/zen/v1":
+		return ZenProviderBaseURL
+	default:
+		return trimmed
+	}
 }
 
 // SanitizeTokenRouterKeys normalizes TokenRouter API key entries.

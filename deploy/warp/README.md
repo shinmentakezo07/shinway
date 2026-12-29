@@ -19,9 +19,19 @@ simplest Railway setup:
 
 The entrypoint starts WARP on `127.0.0.1:1080`, waits for `/readyz`, then starts
 shinway with `-config /data/config.yaml`. On first boot it seeds that config
-with `auth-dir: /data/auths` and `proxy-url: warp://127.0.0.1:1080`.
+with `auth-dir: /data/auths`, remote management enabled, and a generated API
+key. Every boot it writes `proxy-url: warp://127.0.0.1:1080` and enables remote
+management, so a volume that already has a config file still routes through
+WARP and exposes the panel. Set
+`SHINWAY_DEFAULT_API_KEY` to pin the data-plane API key across restarts.
 
 No second service, private networking, or custom start command is required.
+
+The management panel's **Cloudflare WARP** page (`/management.html#/warp`) shows
+the configured endpoint, reachability, sidecar health, and an egress test, and
+can edit the endpoint or start/stop the local sidecar. Outside the container,
+install `shinway-warp-start` (or set `SHINWAY_WARP_SIDECAR_CMD`) so shinway can
+auto-start the local sidecar when WARP is enabled and the endpoint is down.
 
 ## Docker
 
@@ -118,6 +128,9 @@ directory inside it, for example `/shinway/auths`.
 | `WARP_ENDPOINT` | empty | Optional endpoint override, for example `162.159.192.1:2408` |
 | `DATA_DIR` | `/data` | Persistence directory |
 
+Single-container mode also accepts `SHINWAY_DEFAULT_API_KEY`,
+`WARP_SOCKS5_PORT` (default `1080`), and `WARP_HEALTH_PORT` (default `9080`).
+
 ## Security notes
 
 - Never expose the SOCKS5 port on a public interface. Bind it to localhost or
@@ -136,6 +149,8 @@ directory inside it, for example `/shinway/auths`.
 - A freshly registered WARP account can take a few seconds to become usable.
   The entrypoint restarts wireproxy up to three times if the tunnel is not
   ready within 20 seconds, which recovers a stalled first handshake.
+- If the persisted WARP account is missing, the WireGuard profile is
+  regenerated from the new account instead of reusing a stale one.
 - The default resolver strategy is `ipv4` because many container runtimes have
   no routable IPv6. The entrypoint also resolves and pins the WARP endpoint to
   an IPv4 literal, so a container that advertises IPv6 but has no IPv6 route

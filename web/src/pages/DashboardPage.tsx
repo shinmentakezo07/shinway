@@ -7,11 +7,13 @@ import {
   IconFileText,
   IconSatellite,
   IconSidebarQuickStart,
+  IconSidebarWarp,
 } from '@/components/ui/icons';
 import { useAuthStore, useConfigStore, useModelsStore } from '@/stores';
 import { authFilesApi } from '@/services/api';
 import { useApiKeysForModels } from '@/hooks/useApiKeysForModels';
 import { hasApiKeyFunConfig } from '@/features/providers/sponsor';
+import { isWarpProxyUrl } from '@/hooks/useVisualConfig';
 import { formatDateValue } from '@/utils/format';
 import { getDashboardModelsStatValue } from '@/utils/dashboard';
 import styles from './DashboardPage.module.scss';
@@ -167,6 +169,16 @@ export function DashboardPage() {
       path: '/system',
       loading: modelsLoading,
       sublabel: t('dashboard.available_models_desc'),
+    },
+    {
+      label: t('nav.warp'),
+      value: isWarpProxyUrl(config?.proxyUrl ?? '')
+        ? t('warp_page.status_enabled')
+        : t('warp_page.status_disabled'),
+      icon: <IconSidebarWarp size={24} />,
+      path: '/warp',
+      loading: configLoading,
+      sublabel: config?.proxyUrl || t('warp_page.not_set'),
     },
     ...(!isApiKeyFunConfigured
       ? [

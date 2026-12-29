@@ -336,12 +336,18 @@ func (e *ZenExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req s
 		return shinwayexecutor.Response{}, statusErr{code: http.StatusNotImplemented, msg: "/responses/compact not supported"}
 	}
 	ctx = withZenIdentityContext(ctx, opts, req)
+	if e.shouldUseZenFreePath(auth, req, opts) {
+		return e.executeZenFree(ctx, auth, req, opts)
+	}
 	return e.inner.Execute(ctx, auth, req, opts)
 }
 
 // ExecuteStream implements shinwayauth.ProviderExecutor.
 func (e *ZenExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (*shinwayexecutor.StreamResult, error) {
 	ctx = withZenIdentityContext(ctx, opts, req)
+	if e.shouldUseZenFreePath(auth, req, opts) {
+		return e.executeZenFreeStream(ctx, auth, req, opts)
+	}
 	return e.inner.ExecuteStream(ctx, auth, req, opts)
 }
 

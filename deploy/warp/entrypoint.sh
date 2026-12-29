@@ -19,6 +19,24 @@ log() {
   printf '[warp] %s\n' "$*"
 }
 
+resolve_ahost() {
+  if [ "$1" = "ipv4" ]; then
+    getent ahostsv4 "$2" 2>/dev/null | awk 'NR==1 { print $1 }'
+  else
+    getent ahostsv6 "$2" 2>/dev/null | awk 'NR==1 { print $1 }'
+  fi
+}
+
+# resolve_host is the portable fallback for libc/busybox variants that do not
+# implement getent ahostsv4/ahostsv6.
+resolve_host() {
+  if [ "$1" = "ipv4" ]; then
+    getent hosts "$2" 2>/dev/null | awk '$1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ { print $1; exit }'
+  else
+    getent hosts "$2" 2>/dev/null | awk '$1 ~ /:/ { print $1; exit }'
+  fi
+}
+
 case "${WARP_MTU}" in
   ''|*[!0-9]*)
     log "WARP_MTU must be a number between 576 and 1420"
@@ -36,7 +54,34 @@ case "${WARP_RESOLVE_STRATEGY}" in
     log "WARP_RESOLVE_STRATEGY must be ipv4, ipv6, or auto"
     exit 1
     ;;
+  esac
+
+case "${SOCKS5_PORT}" in
+  ''|*[!0-9]*)
+    log "SOCKS5_PORT must be a number"
+    exit 1
+    ;;
 esac
+case "${HEALTH_PORT}" in
+  ''|*[!0-9]*)
+    log "HEALTH_PORT must be a number"
+    exit 1
+    ;;
+esac
+case "${HTTP_PORT}" in
+  ''|*[!0-9]*)
+    log "HTTP_PORT must be a number (0 disables it)"
+    exit 1
+    ;;
+esac
+if [ "${SOCKS5_PORT}" = "${HEALTH_PORT}" ]; then
+  log "SOCKS5_PORT and HEALTH_PORT must differ (both ${SOCKS5_PORT})"
+  exit 1
+fi
+if [ "${HTTP_PORT}" != "0" ] && { [ "${HTTP_PORT}" = "${SOCKS5_PORT}" ] || [ "${HTTP_PORT}" = "${HEALTH_PORT}" ]; }; then
+  log "HTTP_PORT must differ from SOCKS5_PORT and HEALTH_PORT"
+  exit 1
+fi
 
 command -v wgcf >/dev/null 2>&1 || {
   log "wgcf is not installed"
@@ -50,9 +95,11 @@ command -v wireproxy >/dev/null 2>&1 || {
 mkdir -p "${WGCF_DIR}"
 
 # Register once and persist the account in the volume.
+NEED_PROFILE=0
 if [ ! -f "${WGCF_DIR}/wgcf-account.toml" ]; then
   log "registering a new Cloudflare WARP account"
   (cd "${WGCF_DIR}" && wgcf register --accept-tos)
+  NEED_PROFILE=1
 fi
 
 # Apply an optional WARP+ license once. The WireGuard keys do not change.
@@ -62,7 +109,7 @@ if [ -n "${WARP_LICENSE_KEY}" ] && [ ! -f "${WGCF_DIR}/.license-applied" ]; then
   : > "${WGCF_DIR}/.license-applied"
 fi
 
-if [ ! -f "${PROFILE}" ]; then
+if [ "${NEED_PROFILE}" -eq 1 ] || [ ! -f "${PROFILE}" ]; then
   log "generating WireGuard profile"
   (cd "${WGCF_DIR}" && wgcf generate --keepalive)
 fi
@@ -114,9 +161,15 @@ if [ "${WARP_RESOLVE_STRATEGY}" = "ipv4" ] || [ "${WARP_RESOLVE_STRATEGY}" = "ip
     ENDPOINT_HOST="${ENDPOINT%:*}"
     ENDPOINT_PORT="${ENDPOINT##*:}"
     if [ "${WARP_RESOLVE_STRATEGY}" = "ipv4" ]; then
-      ENDPOINT_IP="$(getent ahostsv4 "${ENDPOINT_HOST}" 2>/dev/null | awk 'NR==1 { print $1 }')" || true
+      ENDPOINT_IP="$(resolve_ahost ipv4 "${ENDPOINT_HOST}" || true)"
+      if [ -z "${ENDPOINT_IP}" ]; then
+        ENDPOINT_IP="$(resolve_host ipv4 "${ENDPOINT_HOST}" || true)"
+      fi
     else
-      ENDPOINT_IP="$(getent ahostsv6 "${ENDPOINT_HOST}" 2>/dev/null | awk 'NR==1 { print $1 }')" || true
+      ENDPOINT_IP="$(resolve_ahost ipv6 "${ENDPOINT_HOST}" || true)"
+      if [ -z "${ENDPOINT_IP}" ]; then
+        ENDPOINT_IP="$(resolve_host ipv6 "${ENDPOINT_HOST}" || true)"
+      fi
     fi
     if [ -n "${ENDPOINT_IP}" ]; then
       sed -i "s|^[[:space:]]*Endpoint[[:space:]]*=.*|Endpoint = ${ENDPOINT_IP}:${ENDPOINT_PORT}|" "${CONF_FILE}"

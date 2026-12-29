@@ -97,6 +97,16 @@ func TestMediaForwardingStartedLogRedactsProxyCredentials(t *testing.T) {
 			connection: "via socks5 proxy",
 			credential: "auth-index",
 		},
+		"WARP shorthand": {
+			proxyURL:   "warp",
+			connection: "via socks5 proxy",
+			credential: "Voice credential",
+		},
+		"WARP endpoint": {
+			proxyURL:   "warp://127.0.0.1:1080",
+			connection: "via socks5 proxy",
+			credential: "Voice credential",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			session := &pionMediaSession{

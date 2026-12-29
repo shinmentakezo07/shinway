@@ -508,6 +508,8 @@ If a provider rejects your VPS address (for example, DeepAI returns `DeepAI is n
 
 `warp://host:port` selects a non-default endpoint. When shinway runs in Docker, use `warp://host.docker.internal:40000` with a host gateway entry, or point at a WARP sidecar service name. Per-credential `proxy-url` still wins over the global setting, so a credential can opt out with `proxy-url: "direct"`.
 
+The management panel has a dedicated **Cloudflare WARP** page (`/management.html#/warp`) that shows the active endpoint, reachability, local sidecar health, and a live egress check (IP, `warp=on/plus`, location, latency). It can enable/disable WARP, edit the endpoint, and start/stop/restart a local sidecar. When WARP is enabled with a loopback sidecar endpoint, shinway auto-starts the sidecar if `shinway-warp-start` is in `PATH` (or `SHINWAY_WARP_SIDECAR_CMD` is set); set `SHINWAY_WARP_AUTOSTART=false` to disable that.
+
 For Railway, the simplest path is the single-container mode built into the root image:
 
 - Deploy the repository root.
@@ -515,7 +517,7 @@ For Railway, the simplest path is the single-container mode built into the root 
 - Set `WARP_ENABLED=true` and `MANAGEMENT_PASSWORD=<your-password>`.
 - Generate a domain. The image applies Railway's `PORT` to the config automatically.
 
-The image starts WARP on `127.0.0.1:1080` and seeds `/data/config.yaml` with `proxy-url: "warp://127.0.0.1:1080"`. No second service, private networking, or custom start command is needed.
+The image starts WARP on `127.0.0.1:1080`, seeds `/data/config.yaml` on first boot (generated API key, remote management enabled), and sets `proxy-url: "warp://127.0.0.1:1080"` on every boot so a persisted volume always routes through WARP. Set `SHINWAY_DEFAULT_API_KEY` to pin the data-plane key; `WARP_SOCKS5_PORT` and `WARP_HEALTH_PORT` move the local WARP ports. No second service, private networking, or custom start command is needed.
 
 For Docker or a separate WARP service, use the userspace sidecar in [`deploy/warp`](deploy/warp/README.md). It needs no TUN device or `NET_ADMIN`, exposes SOCKS5 on port `1080`, and works with the Compose override:
 
@@ -526,6 +528,8 @@ docker compose -f docker-compose.yml -f docker-compose.warp.yml up -d --build
 Then set `proxy-url: "warp://warp:1080"`. On Railway, you can also deploy `deploy/warp` as a separate service with a volume at `/data` and use `proxy-url: "warp://warp.railway.internal:1080"`.
 
 WARP changes the egress IP, but it is still a VPN-class address. Providers that specifically block VPN ranges may continue to reject it; in that case use a residential or mobile SOCKS5/HTTP proxy instead.
+
+OpenCode Zen free models are special-cased: shinway sends them with the official OpenCode 2.x agent-shaped request (system prompt, tool set, streaming) over a Bun-compatible TLS/HTTP fingerprint and the current v2 `/inference` base URL, prefers the IPv6 WARP egress, and rotates across the local WARP exit pool (`SHINWAY_WARP_POOL_SIZE`, default 2) and both address families on HTTP 429/5xx. This matches the free-tier checks that otherwise answer with "Free usage limit reached".
 
 ### Routing
 

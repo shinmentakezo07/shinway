@@ -293,7 +293,43 @@ func applyZenIdentityHeaders(req *http.Request, body []byte, identity zenIdentit
 	if req == nil {
 		return
 	}
+	if zenRequestUsesV2(req) {
+		session := zenCanonicalSessionID(zenResolveSessionSignal(identity, body))
+		child := session
+		if headerChild := zenFirstHeader(identity.headers, "x-opencode-session-id"); headerChild != "" {
+			child = zenCanonicalSessionID(headerChild)
+		}
+		project := zenProjectID(zenFirstHeader(identity.headers, "x-opencode-project"))
+		zenApplyV2Headers(req, session, child, project)
+		return
+	}
 
+	session := zenCanonicalSessionID(zenResolveSessionSignal(identity, body))
+	project := zenProjectID(zenFirstHeader(identity.headers, "x-opencode-project"))
+	message := zenUserMessageID(session, body, identity.headers)
+	if strings.TrimSpace(userAgent) == "" {
+		userAgent = zenDefaultUserAgent
+	}
+
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("User-Agent", userAgent)
+	req.Header.Set("x-opencode-client", "cli")
+	req.Header.Set("x-opencode-session", session)
+	req.Header.Set("x-opencode-session-id", session)
+	req.Header.Set("x-opencode-request", message)
+	req.Header.Set("x-opencode-project", project)
+
+	if parent := zenFirstHeader(identity.headers, "x-parent-session-id", "x-opencode-parent-session-id"); parent != "" {
+		parentSession := zenCanonicalSessionID(parent)
+		req.Header.Set("x-opencode-parent-session-id", parentSession)
+		req.Header.Set("x-parent-session-id", parentSession)
+	}
+}
+
+// zenResolveSessionSignal derives the conversation signal used for the
+// canonical session id: caller-provided headers, session metadata, or a hash
+// of the original payload.
+func zenResolveSessionSignal(identity zenIdentityContext, body []byte) string {
 	sessionSignal := zenFirstHeader(identity.headers,
 		"x-opencode-session", "x-opencode-session-id", "x-session-affinity", "X-Session-Id",
 		"Session-Id", "session_id", "conversation-id", "conversation_id")
@@ -325,25 +361,5 @@ func applyZenIdentityHeaders(req *http.Request, body []byte, identity zenIdentit
 			sessionSignal = shinwaysession.DeriveID(format, payload, callerScope)
 		}
 	}
-
-	session := zenCanonicalSessionID(sessionSignal)
-	project := zenProjectID(zenFirstHeader(identity.headers, "x-opencode-project"))
-	message := zenUserMessageID(session, body, identity.headers)
-	if strings.TrimSpace(userAgent) == "" {
-		userAgent = zenDefaultUserAgent
-	}
-
-	req.Header.Set("Accept", "*/*")
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("x-opencode-client", "cli")
-	req.Header.Set("x-opencode-session", session)
-	req.Header.Set("x-opencode-session-id", session)
-	req.Header.Set("x-opencode-request", message)
-	req.Header.Set("x-opencode-project", project)
-
-	if parent := zenFirstHeader(identity.headers, "x-parent-session-id", "x-opencode-parent-session-id"); parent != "" {
-		parentSession := zenCanonicalSessionID(parent)
-		req.Header.Set("x-opencode-parent-session-id", parentSession)
-		req.Header.Set("x-parent-session-id", parentSession)
-	}
+	return sessionSignal
 }

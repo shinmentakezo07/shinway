@@ -63,6 +63,7 @@ type Handler struct {
 	pluginStoreHTTPClient   pluginstore.HTTPDoer
 	pluginReleaseCacheMu    sync.Mutex
 	pluginReleaseCache      map[string]pluginReleaseCacheEntry
+	warpSidecar             *warpSidecarManager
 }
 
 type configReloadSnapshot struct {
@@ -85,6 +86,9 @@ func NewHandler(cfg *config.Config, configFilePath string, manager *coreauth.Man
 		envSecret:           envSecret,
 	}
 	h.startAttemptCleanup()
+	if warpAutoStartEnabled() {
+		go h.warpBootAutoStart()
+	}
 	return h
 }
 

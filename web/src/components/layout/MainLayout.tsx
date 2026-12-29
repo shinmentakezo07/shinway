@@ -29,6 +29,8 @@ import {
   IconSidebarStore,
   IconSidebarSystem,
   IconSidebarUsage,
+  IconSidebarWarp,
+  IconSidebarOpenCode,
   IconChevronDown,
 } from '@/components/ui/icons';
 import { INLINE_LOGO_JPEG } from '@/assets/logoInline';
@@ -58,6 +60,8 @@ const sidebarIcons: Record<string, ReactNode> = {
   aiProviders: <IconSidebarProviders size={18} />,
   authFiles: <IconSidebarAuthFiles size={18} />,
   oauth: <IconSidebarOauth size={18} />,
+  warp: <IconSidebarWarp size={18} />,
+  opencode: <IconSidebarOpenCode size={18} />,
   quota: <IconSidebarQuota size={18} />,
   usage: <IconSidebarUsage size={18} />,
   plugins: <IconSidebarPlugins size={18} />,
@@ -632,6 +636,18 @@ export function MainLayout() {
           labelKey: 'nav.oauth',
           metaKey: 'nav_meta.oauth',
           icon: sidebarIcons.oauth,
+        },
+        {
+          path: '/warp',
+          labelKey: 'nav.warp',
+          metaKey: 'nav_meta.warp',
+          icon: sidebarIcons.warp,
+        },
+        {
+          path: '/opencode',
+          labelKey: 'nav.opencode',
+          metaKey: 'nav_meta.opencode',
+          icon: sidebarIcons.opencode,
         },
         ...(isApiKeyFunConfigured ? [quickStartNavItem] : []),
       ],

@@ -59,6 +59,13 @@ func normalizeWarpProxy(raw string) (string, bool) {
 	return trimmed, false
 }
 
+// IsWarp reports whether raw selects Cloudflare WARP through the "warp"
+// shorthand or a warp:// endpoint.
+func IsWarp(raw string) bool {
+	_, isWarp := normalizeWarpProxy(raw)
+	return isWarp
+}
+
 // Parse normalizes a proxy configuration value into inherit, direct, or proxy modes.
 func Parse(raw string) (Setting, error) {
 	trimmed := strings.TrimSpace(raw)
