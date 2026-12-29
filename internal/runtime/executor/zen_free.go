@@ -49,20 +49,21 @@ var zenOfficialToolOrder = []string{
 }
 
 var zenOfficialAliases = map[string][]string{
-	"bash":      {"Bash"},
-	"shell":     {"Bash"},
-	"edit":      {"Edit"},
-	"glob":      {"Glob"},
-	"grep":      {"Grep"},
-	"question":  {"AskUserQuestion"},
-	"read":      {"Read"},
-	"skill":     {"Skill"},
-	"subagent":  {"Agent", "Task", "Subagent"},
-	"todowrite": {"TodoWrite"},
-	"webfetch":  {"WebFetch"},
-	"websearch": {"WebSearch"},
-	"write":     {"Write"},
-	"patch":     {"Patch"},
+	"bash":      {"Bash", "bash", "Shell", "shell"},
+	"shell":     {"Bash", "bash", "Shell", "shell"},
+	"edit":      {"Edit", "edit", "ApplyEdit", "apply_edit"},
+	"execute":   {"Execute", "execute", "Run", "run"},
+	"glob":      {"Glob", "glob"},
+	"grep":      {"Grep", "grep"},
+	"question":  {"AskUserQuestion", "ask_user_question", "Question", "question"},
+	"read":      {"Read", "read", "ReadFile", "read_file"},
+	"skill":     {"Skill", "skill"},
+	"subagent":  {"Agent", "agent", "Task", "task", "Subagent", "subagent"},
+	"todowrite": {"TodoWrite", "todo_write", "TodoWrite"},
+	"webfetch":  {"WebFetch", "web_fetch", "WebFetch"},
+	"websearch": {"WebSearch", "web_search", "WebSearch"},
+	"write":     {"Write", "write", "WriteFile", "write_file"},
+	"patch":     {"Patch", "patch", "ApplyPatch", "apply_patch"},
 }
 
 type zenOfficialTool struct {
@@ -295,9 +296,13 @@ func (s *zenFreeShape) bindOfficialAliases() {
 			s.official[official] = official
 			continue
 		}
+		if match := s.matchDeclared(official); match != "" {
+			s.official[official] = match
+			continue
+		}
 		for _, candidate := range zenOfficialAliases[official] {
-			if s.declared[candidate] {
-				s.official[official] = candidate
+			if match := s.matchDeclared(candidate); match != "" {
+				s.official[official] = match
 				break
 			}
 		}
@@ -308,6 +313,18 @@ func (s *zenFreeShape) bindOfficialAliases() {
 			s.official[official] = match
 		}
 	}
+}
+
+// matchDeclared resolves a candidate tool name to the client tool it refers
+// to, tolerating case differences: coding agents declare shell tools as
+// "bash", "Bash", or "Shell", and the official wire names use yet another
+// casing, so an exact-match-only lookup leaves official calls unmapped and
+// clients reject them with "unknown tool".
+func (s *zenFreeShape) matchDeclared(candidate string) string {
+	if s.declared[candidate] {
+		return candidate
+	}
+	return s.byCase[strings.ToLower(candidate)]
 }
 
 // resolveClientName maps a name reported by upstream back to the client's tool
