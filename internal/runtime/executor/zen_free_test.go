@@ -25,15 +25,14 @@ func TestZenFreeEndpoint(t *testing.T) {
 }
 
 func TestZenWarpExitProxyURLs(t *testing.T) {
-	t.Setenv("SHINWAY_WARP_POOL_SIZE", "3")
-	exits := zenWarpExitProxyURLs("warp://127.0.0.1:1080")
+	exits := zenWarpExitProxyURLs("warp://127.0.0.1:1080", 3)
 	if len(exits) != 3 {
 		t.Fatalf("exits = %v, want 3", exits)
 	}
 	if exits[0] != "socks5://127.0.0.1:1080" || exits[2] != "socks5://127.0.0.1:1082" {
 		t.Fatalf("exits = %v, want socks5 ports 1080..1082", exits)
 	}
-	remote := zenWarpExitProxyURLs("warp://warp.example:1080")
+	remote := zenWarpExitProxyURLs("warp://warp.example:1080", 3)
 	if len(remote) != 1 || remote[0] != "socks5://warp.example:1080" {
 		t.Fatalf("remote exits = %v, want single exit", remote)
 	}

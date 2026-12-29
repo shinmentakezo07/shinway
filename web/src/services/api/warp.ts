@@ -56,4 +56,5 @@ export const warpApi = {
   startSidecar: () => apiClient.post<WarpStatus>('/warp/sidecar/start', {}),
   stopSidecar: () => apiClient.post<WarpStatus>('/warp/sidecar/stop', {}),
   restartSidecar: () => apiClient.post<WarpStatus>('/warp/sidecar/restart', {}),
+  setPoolSize: (size: number) => apiClient.put<WarpStatus>('/warp/pool-size', { size }),
 };

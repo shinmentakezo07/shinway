@@ -295,7 +295,7 @@ func (h *Handler) warpSidecarStatus(endpoint string, reachable bool) warpSidecar
 		Managed:   managed,
 		Starting:  starting,
 		CanStop:   managed,
-		PoolSize:  warpPoolSize(),
+		PoolSize:  h.warpPoolSize(),
 		Running:   running,
 		Launcher:  launcher,
 		LogPath:   logPath,
@@ -322,7 +322,7 @@ func (h *Handler) warpSidecarStatus(endpoint string, reachable bool) warpSidecar
 	}
 	status.HealthURL = fmt.Sprintf("http://%s/readyz", net.JoinHostPort(healthHost, warpHealthPort()))
 	status.Ready, status.Detail = probeWarpReady(status.HealthURL)
-	poolSize := warpPoolSize()
+	poolSize := h.warpPoolSize()
 	baseHealth, errHealth := strconv.Atoi(warpHealthPort())
 	if errHealth == nil {
 		readyExits := 0
@@ -426,9 +426,19 @@ func (h *Handler) startWarpSidecar(port string) error {
 	manager.lastError = ""
 	manager.mu.Unlock()
 
-	poolSize := warpPoolSize()
+	poolSize := h.warpPoolSize()
 	var firstErr error
 	for index := 0; index < poolSize; index++ {
+		manager.mu.Lock()
+		_, managed := manager.cmds[index]
+		manager.mu.Unlock()
+		if managed {
+			continue
+		}
+		if conn, errDial := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(basePort+index)), 300*time.Millisecond); errDial == nil {
+			_ = conn.Close()
+			continue
+		}
 		if err := h.launchWarpInstance(manager, launcher, basePort+index, baseHealth+index, index); err != nil {
 			firstErr = err
 			break
@@ -500,6 +510,97 @@ func (h *Handler) launchWarpInstance(manager *warpSidecarManager, launcher strin
 		manager.mu.Unlock()
 		close(done)
 	}()
+	return nil
+}
+
+// PutWarpPoolSize updates the persisted WARP exit pool size and reconciles the
+// running local sidecars so the new size applies without a restart.
+func (h *Handler) PutWarpPoolSize(c *gin.Context) {
+	var body struct {
+		Size *int `json:"size"`
+	}
+	if errBind := c.ShouldBindJSON(&body); errBind != nil || body.Size == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid body"})
+		return
+	}
+	size := clampWarpPoolSize(*body.Size)
+	h.mu.Lock()
+	if h.cfg == nil {
+		h.mu.Unlock()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "config unavailable"})
+		return
+	}
+	previous := h.cfg.WarpPoolSize
+	h.cfg.WarpPoolSize = size
+	snapshot, ok := h.saveConfigAndSnapshotLocked(c)
+	if !ok {
+		h.cfg.WarpPoolSize = previous
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Unlock()
+	if c.Request != nil {
+		h.reloadConfigAfterManagementSave(c.Request.Context(), snapshot)
+	}
+	if proxyURL := h.warpProxyURL(); proxyutil.IsWarp(proxyURL) {
+		if setting, errParse := proxyutil.Parse(proxyURL); errParse == nil && setting.Mode == proxyutil.ModeProxy && setting.URL != nil && isLoopbackHost(setting.URL.Hostname()) {
+			port := setting.URL.Port()
+			if port == "" {
+				port = defaultProxyPort(setting.URL.Scheme)
+			}
+			if port != "" && port != warpLocalClientPort {
+				if errPool := h.reconcileWarpPool(port, size); errPool != nil {
+					log.Debugf("warp: reconcile pool failed: %v", errPool)
+				}
+			}
+		}
+	}
+	c.JSON(http.StatusOK, h.buildWarpStatus(h.warpProxyURL()))
+}
+
+// reconcileWarpPool starts missing local exits up to size and stops managed
+// exits above it. Exits started outside shinway are left alone.
+func (h *Handler) reconcileWarpPool(port string, size int) error {
+	basePort, errPort := strconv.Atoi(port)
+	if errPort != nil || basePort <= 0 {
+		return fmt.Errorf("invalid WARP sidecar port %q", port)
+	}
+	launcher := resolveWarpLauncher()
+	if launcher == "" {
+		return errors.New("no WARP sidecar launcher available")
+	}
+	baseHealth, errHealth := strconv.Atoi(warpHealthPort())
+	if errHealth != nil || baseHealth <= 0 {
+		baseHealth = 9080
+	}
+	manager := h.warpManager()
+	manager.mu.Lock()
+	var excess []*exec.Cmd
+	for index, cmd := range manager.cmds {
+		if index >= size {
+			excess = append(excess, cmd)
+		}
+	}
+	manager.mu.Unlock()
+	for _, cmd := range excess {
+		terminateWarpSidecarProcess(cmd)
+	}
+	for index := 0; index < size; index++ {
+		manager.mu.Lock()
+		_, managed := manager.cmds[index]
+		manager.mu.Unlock()
+		if managed {
+			continue
+		}
+		addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(basePort+index))
+		if conn, errDial := net.DialTimeout("tcp", addr, 300*time.Millisecond); errDial == nil {
+			_ = conn.Close()
+			continue
+		}
+		if err := h.launchWarpInstance(manager, launcher, basePort+index, baseHealth+index, index); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -680,9 +781,34 @@ func resolveWarpLauncher() string {
 	return ""
 }
 
-// warpPoolSize is the number of local WARP exits kept running for automatic
+func clampWarpPoolSize(size int) int {
+	if size < 1 {
+		return 1
+	}
+	if size > 16 {
+		return 16
+	}
+	return size
+}
+
+func (h *Handler) warpPoolSize() int {
+	if h != nil {
+		h.mu.Lock()
+		configured := 0
+		if h.cfg != nil {
+			configured = h.cfg.WarpPoolSize
+		}
+		h.mu.Unlock()
+		if configured > 0 {
+			return clampWarpPoolSize(configured)
+		}
+	}
+	return clampWarpPoolSize(warpPoolSizeFromEnv())
+}
+
+// warpPoolSizeFromEnv is the number of local WARP exits kept running for automatic
 // rotation when an exit is rate-limited.
-func warpPoolSize() int {
+func warpPoolSizeFromEnv() int {
 	value := strings.TrimSpace(os.Getenv("SHINWAY_WARP_POOL_SIZE"))
 	if value == "" {
 		return 2

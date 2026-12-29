@@ -12,6 +12,11 @@ type SDKConfig struct {
 	// reachable elsewhere (for example from inside a container).
 	ProxyURL string `yaml:"proxy-url" json:"proxy-url"`
 
+	// WarpPoolSize is the number of local WARP exits kept running for
+	// automatic rotation when an exit is rate-limited. Zero uses the
+	// SHINWAY_WARP_POOL_SIZE environment value or the built-in default (2).
+	WarpPoolSize int `yaml:"warp-pool-size,omitempty" json:"warp-pool-size,omitempty"`
+
 	// DisableImageGeneration controls whether the built-in image_generation tool is injected/allowed.
 	//
 	// Supported values:

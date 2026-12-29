@@ -72,6 +72,7 @@ func (s *Server) registerManagementRoutes() {
 		mgmt.POST("/warp/sidecar/start", s.mgmt.StartWarpSidecar)
 		mgmt.POST("/warp/sidecar/stop", s.mgmt.StopWarpSidecar)
 		mgmt.POST("/warp/sidecar/restart", s.mgmt.RestartWarpSidecar)
+		mgmt.PUT("/warp/pool-size", s.mgmt.PutWarpPoolSize)
 
 		mgmt.GET("/opencode/status", s.mgmt.GetOpenCodeStatus)
 		mgmt.GET("/opencode/models", s.mgmt.GetOpenCodeModels)

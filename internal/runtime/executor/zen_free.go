@@ -777,7 +777,14 @@ func zenEffectiveProxyURL(auth *shinwayauth.Auth, cfg *config.Config) string {
 	return proxyURL
 }
 
-func zenWarpPoolSize() int {
+func (e *ZenExecutor) zenWarpPoolSize() int {
+	if e != nil && e.cfg != nil && e.cfg.WarpPoolSize > 0 {
+		size := e.cfg.WarpPoolSize
+		if size > 16 {
+			size = 16
+		}
+		return size
+	}
 	value := strings.TrimSpace(os.Getenv("SHINWAY_WARP_POOL_SIZE"))
 	if value == "" {
 		return 2
@@ -808,7 +815,7 @@ func zenIsLoopbackHost(host string) bool {
 
 // zenWarpExitProxyURLs returns the local WARP exit endpoints to rotate
 // through. A loopback SOCKS5/warp proxy expands to pool ports base..base+N-1.
-func zenWarpExitProxyURLs(proxyURL string) []string {
+func zenWarpExitProxyURLs(proxyURL string, poolSize int) []string {
 	trimmed := strings.TrimSpace(proxyURL)
 	setting, errParse := proxyutil.Parse(trimmed)
 	if errParse != nil || setting.Mode != proxyutil.ModeProxy || setting.URL == nil {
@@ -826,7 +833,10 @@ func zenWarpExitProxyURLs(proxyURL string) []string {
 	if errPort != nil || basePort <= 0 {
 		return []string{setting.URL.String()}
 	}
-	count := zenWarpPoolSize()
+	count := poolSize
+	if count < 1 {
+		count = 1
+	}
 	exits := make([]string, 0, count)
 	for index := 0; index < count; index++ {
 		clone := *setting.URL

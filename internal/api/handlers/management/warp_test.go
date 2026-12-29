@@ -79,6 +79,33 @@ func TestGetWarpStatusReportsWarpEndpoint(t *testing.T) {
 	}
 }
 
+func TestPutWarpPoolSizePersists(t *testing.T) {
+	isolateWarpEnv(t)
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if errWrite := os.WriteFile(configPath, []byte("proxy-url: \"\"\n"), 0o600); errWrite != nil {
+		t.Fatalf("write config: %v", errWrite)
+	}
+	h := NewHandler(&config.Config{}, configPath, nil)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPut, "/v0/management/warp/pool-size", strings.NewReader(`{"size":5}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	h.PutWarpPoolSize(ctx)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", recorder.Code, recorder.Body.String())
+	}
+	if h.cfg.WarpPoolSize != 5 {
+		t.Fatalf("warp pool size = %d, want 5", h.cfg.WarpPoolSize)
+	}
+	data, errRead := os.ReadFile(configPath)
+	if errRead != nil {
+		t.Fatalf("read config: %v", errRead)
+	}
+	if !strings.Contains(string(data), "warp-pool-size: 5") {
+		t.Fatalf("config file missing warp-pool-size: %s", string(data))
+	}
+}
+
 func TestGetWarpStatusProbesSidecarHealth(t *testing.T) {
 	isolateWarpEnv(t)
 	healthServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

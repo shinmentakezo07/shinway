@@ -77,7 +77,7 @@ func (e *ZenExecutor) prepareZenFreeRequest(ctx context.Context, auth *shinwayau
 // prefers IPv6 so a WARP exit presents a fresh egress address.
 func (e *ZenExecutor) sendZenFreeRequest(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options, stream bool, reporter *helps.UsageReporter) (*http.Response, []byte, *zenFreeShape, string, error) {
 	proxyURL := zenEffectiveProxyURL(auth, e.cfg)
-	exits := zenWarpExitProxyURLs(proxyURL)
+	exits := zenWarpExitProxyURLs(proxyURL, e.zenWarpPoolSize())
 	var lastStatusErr error
 	var lastErr error
 	for pass := 0; pass < 2; pass++ {
