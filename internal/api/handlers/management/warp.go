@@ -475,6 +475,7 @@ func (h *Handler) launchWarpInstance(manager *warpSidecarManager, launcher strin
 		"BIND_ADDR=127.0.0.1",
 		fmt.Sprintf("SOCKS5_PORT=%d", port),
 		fmt.Sprintf("HEALTH_PORT=%d", healthPort),
+		"DATA_DIR="+dataDir,
 		"WARP_DATA_DIR="+dataDir,
 	)
 	cmd.Stdout = logFile
@@ -778,6 +779,11 @@ func resolveWarpLauncher() string {
 	if path, errLook := exec.LookPath("shinway-warp-start"); errLook == nil {
 		return path
 	}
+	for _, candidate := range []string{"/usr/local/bin/warp-entrypoint.sh", filepath.Join("deploy", "warp", "entrypoint.sh")} {
+		if info, errStat := os.Stat(candidate); errStat == nil && info.Mode().IsRegular() {
+			return candidate
+		}
+	}
 	return ""
 }
 
@@ -825,6 +831,9 @@ func warpPoolSizeFromEnv() int {
 
 func warpBaseDataDir() string {
 	if value := strings.TrimSpace(os.Getenv("SHINWAY_WARP_DATA_DIR")); value != "" {
+		return value
+	}
+	if value := strings.TrimSpace(os.Getenv("DATA_DIR")); value != "" {
 		return value
 	}
 	if home, errHome := os.UserHomeDir(); errHome == nil && strings.TrimSpace(home) != "" {
