@@ -361,16 +361,36 @@ func (h *Handler) maybeAutoStartWarpSidecar() bool {
 	if port == "" || port == warpLocalClientPort {
 		return false
 	}
-	if reachable, _ := warpEndpointReachable(setting.URL); reachable {
-		return false
+	poolSize := h.warpPoolSize()
+	reachable, _ := warpEndpointReachable(setting.URL)
+	if !reachable {
+		healthHost := setting.URL.Hostname()
+		if strings.EqualFold(healthHost, "localhost") {
+			healthHost = "127.0.0.1"
+		}
+		healthURL := fmt.Sprintf("http://%s/readyz", net.JoinHostPort(healthHost, warpHealthPort()))
+		ready, _ := probeWarpReady(healthURL)
+		if ready {
+			reachable = true
+		}
 	}
-	healthHost := setting.URL.Hostname()
-	if strings.EqualFold(healthHost, "localhost") {
-		healthHost = "127.0.0.1"
-	}
-	healthURL := fmt.Sprintf("http://%s/readyz", net.JoinHostPort(healthHost, warpHealthPort()))
-	if ready, _ := probeWarpReady(healthURL); ready {
-		return false
+	if reachable {
+		if poolSize <= 1 || resolveWarpLauncher() == "" {
+			return false
+		}
+		manager := h.warpManager()
+		manager.mu.Lock()
+		if manager.starting || time.Since(manager.lastAttempt) < warpAutoStartInterval {
+			manager.mu.Unlock()
+			return false
+		}
+		manager.lastAttempt = time.Now()
+		manager.mu.Unlock()
+		if errPool := h.reconcileWarpPool(port, poolSize); errPool != nil {
+			log.Debugf("warp: auto-reconcile pool failed: %v", errPool)
+			return false
+		}
+		return true
 	}
 	manager := h.warpManager()
 	manager.mu.Lock()
