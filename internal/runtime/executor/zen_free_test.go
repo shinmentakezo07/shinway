@@ -94,6 +94,105 @@ func TestZenShapeFreeRequest(t *testing.T) {
 	}
 }
 
+func TestZenShapeToolChoiceAndLegacyFunctions(t *testing.T) {
+	weather := map[string]any{"type": "function", "function": map[string]any{"name": "get_weather", "description": "Weather", "parameters": map[string]any{"type": "object"}}}
+	stock := map[string]any{"type": "function", "function": map[string]any{"name": "get_stock_price", "description": "Stock", "parameters": map[string]any{"type": "object"}}}
+	encode := func(payload map[string]any) ([]byte, *zenFreeShape, map[string]any) {
+		raw, _ := json.Marshal(payload)
+		shaped, shape, errShape := zenShapeFreeRequest(raw, "deepseek-v4.1-flash-free")
+		if errShape != nil {
+			t.Fatalf("zenShapeFreeRequest: %v", errShape)
+		}
+		var decoded map[string]any
+		if errDecode := json.Unmarshal(shaped, &decoded); errDecode != nil {
+			t.Fatalf("decode: %v", errDecode)
+		}
+		return shaped, shape, decoded
+	}
+
+	// 1. Forced tool_choice must reference the wire alias of the forced tool.
+	_, shape, decoded := encode(map[string]any{
+		"model":       "deepseek-v4.1-flash-free",
+		"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools":       []any{weather, stock},
+		"tool_choice": map[string]any{"type": "function", "function": map[string]any{"name": "get_stock_price"}},
+	})
+	choice := decoded["tool_choice"].(map[string]any)["function"].(map[string]any)
+	wireName := choice["name"].(string)
+	if wireName == "get_stock_price" || !strings.HasPrefix(wireName, zenClientToolPrefix) {
+		t.Fatalf("tool_choice name = %q, want wire alias", wireName)
+	}
+	if restored, _ := shape.restoreToolName(wireName); restored != "get_stock_price" {
+		t.Fatalf("restored tool_choice = %q, want get_stock_price", restored)
+	}
+
+	// 2. tool_choice naming a tool that is neither client nor official is dropped.
+	_, _, decoded = encode(map[string]any{
+		"model":       "deepseek-v4.1-flash-free",
+		"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools":       []any{weather},
+		"tool_choice": map[string]any{"type": "function", "function": map[string]any{"name": "unknown_tool"}},
+	})
+	if _, exists := decoded["tool_choice"]; exists {
+		t.Fatalf("expected unknown tool_choice to be removed, got %v", decoded["tool_choice"])
+	}
+
+	// 3. Legacy functions + function_call convert into tools + tool_choice.
+	_, _, decoded = encode(map[string]any{
+		"model":         "deepseek-v4.1-flash-free",
+		"messages":      []any{map[string]any{"role": "user", "content": "hi"}},
+		"functions":     []any{weather["function"]},
+		"function_call": map[string]any{"name": "get_weather"},
+	})
+	if _, exists := decoded["functions"]; exists {
+		t.Fatal("expected legacy functions to be removed")
+	}
+	if _, exists := decoded["function_call"]; exists {
+		t.Fatal("expected legacy function_call to be removed")
+	}
+	tools, _ := decoded["tools"].([]any)
+	if len(tools) != 1+len(zenOfficialToolOrder) {
+		t.Fatalf("legacy tools count = %d, want %d", len(tools), 1+len(zenOfficialToolOrder))
+	}
+
+	// 4. Duplicate client tool names collapse to one wire tool.
+	_, shape, decoded = encode(map[string]any{
+		"model":    "deepseek-v4.1-flash-free",
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools":    []any{weather, weather},
+	})
+	tools, _ = decoded["tools"].([]any)
+	if len(tools) != 1+len(zenOfficialToolOrder) {
+		t.Fatalf("deduped tools count = %d, want %d", len(tools), 1+len(zenOfficialToolOrder))
+	}
+
+	// 5. Case/separator folding restores model variations to client name.
+	if restored, _ := shape.restoreToolName("Get-Weather"); restored != "get_weather" {
+		t.Fatalf("folded restore = %q, want get_weather", restored)
+	}
+
+	// 6. Official alias binding folds web_fetch -> webfetch.
+	_, shape, _ = encode(map[string]any{
+		"model":    "deepseek-v4.1-flash-free",
+		"messages": []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools":    []any{map[string]any{"type": "function", "function": map[string]any{"name": "web_fetch"}}},
+	})
+	if restored, _ := shape.restoreToolName("webfetch"); restored != "web_fetch" {
+		t.Fatalf("official fold restore = %q, want web_fetch", restored)
+	}
+	// tool_choice naming an official alias also resolves to the client wire alias.
+	_, _, decoded = encode(map[string]any{
+		"model":       "deepseek-v4.1-flash-free",
+		"messages":    []any{map[string]any{"role": "user", "content": "hi"}},
+		"tools":       []any{map[string]any{"type": "function", "function": map[string]any{"name": "web_fetch"}}},
+		"tool_choice": map[string]any{"type": "function", "function": map[string]any{"name": "webfetch"}},
+	})
+	choice = decoded["tool_choice"].(map[string]any)["function"].(map[string]any)
+	if restored, _ := shape.restoreToolName(choice["name"].(string)); restored != "web_fetch" {
+		t.Fatalf("official tool_choice restored = %q, want web_fetch", restored)
+	}
+}
+
 func TestZenCollapseSSE(t *testing.T) {
 	sse := strings.Join([]string{
 		`data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":123,"model":"deepseek-v4.1-flash-free","choices":[{"index":0,"delta":{"role":"assistant"}}]}`,

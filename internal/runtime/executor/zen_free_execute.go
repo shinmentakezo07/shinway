@@ -220,7 +220,6 @@ func (e *ZenExecutor) executeZenFreeStream(ctx context.Context, auth *shinwayaut
 		var param any
 		var streamUsage helps.StreamUsageBuffer
 		defer streamUsage.Publish(ctx, reporter)
-		dropped := map[int]bool{}
 		sawDataPayload := false
 		for scanner.Scan() {
 			line := scanner.Bytes()
@@ -234,7 +233,7 @@ func (e *ZenExecutor) executeZenFreeStream(ctx context.Context, auth *shinwayaut
 				continue
 			}
 			sawDataPayload = true
-			restored := shape.rewriteStreamChunk(payload, dropped)
+			restored := shape.rewriteStreamChunk(payload)
 			restoredLine := append([]byte("data: "), restored...)
 			streamUsage.ObserveOpenAIStream(restoredLine)
 			root := gjson.ParseBytes(restored)

@@ -122,9 +122,12 @@ func zenRequestUsesV2(req *http.Request) bool {
 }
 
 type zenFreeShape struct {
-	renames  map[string]string // wire name -> client name
-	official map[string]string // official name -> client name
-	declared map[string]bool
+	renames      map[string]string // wire name -> client name
+	clientToWire map[string]string // client name -> wire name
+	official     map[string]string // official name -> client name
+	declared     map[string]bool
+	byCase       map[string]string
+	byShape      map[string]string
 }
 
 func zenIsOfficialToolName(name string) bool {
@@ -134,6 +137,29 @@ func zenIsOfficialToolName(name string) bool {
 		}
 	}
 	return false
+}
+
+func zenFoldToolName(name string) string {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if !strings.ContainsRune("_.- \t\r\n", r) {
+			builder.WriteRune(r)
+		}
+	}
+	return builder.String()
+}
+
+func zenBindFolded(table map[string]string, key, client string) {
+	if key == "" {
+		return
+	}
+	if existing, ok := table[key]; ok {
+		if existing != client {
+			table[key] = ""
+		}
+		return
+	}
+	table[key] = client
 }
 
 func zenContentText(value any) string {
@@ -275,19 +301,121 @@ func (s *zenFreeShape) bindOfficialAliases() {
 				break
 			}
 		}
+		if _, ok := s.official[official]; ok {
+			continue
+		}
+		if match := s.byShape[zenFoldToolName(official)]; match != "" {
+			s.official[official] = match
+		}
+	}
+}
+
+// resolveClientName maps a name reported by upstream back to the client's tool
+// name: exact wire alias, bound official alias, exact client name, or an
+// unambiguous case/separator fold.
+func (s *zenFreeShape) resolveClientName(name string) (string, bool) {
+	if s == nil || name == "" {
+		return name, false
+	}
+	if client, ok := s.renames[name]; ok {
+		return client, true
+	}
+	if client, ok := s.official[name]; ok {
+		return client, true
+	}
+	if _, ok := s.clientToWire[name]; ok {
+		return name, true
+	}
+	if match := s.byCase[strings.ToLower(name)]; match != "" {
+		return match, true
+	}
+	if match := s.byShape[zenFoldToolName(name)]; match != "" {
+		return match, true
+	}
+	return name, false
+}
+
+// wireNameFor maps any tool reference in the outgoing request (tool_choice,
+// legacy function_call, history) to the name actually present in tools.
+func (s *zenFreeShape) wireNameFor(name string) (string, bool) {
+	if s == nil || name == "" {
+		return "", false
+	}
+	if wire, ok := s.clientToWire[name]; ok {
+		return wire, true
+	}
+	if client, ok := s.official[name]; ok {
+		if wire, ok := s.clientToWire[client]; ok {
+			return wire, true
+		}
+	}
+	if s.declared[name] || zenIsOfficialToolName(name) {
+		// A client tool whose name equals an official name was also renamed.
+		if wire, ok := s.clientToWire[name]; ok {
+			return wire, true
+		}
+		return name, true
+	}
+	if match := s.byCase[strings.ToLower(name)]; match != "" {
+		if wire, ok := s.clientToWire[match]; ok {
+			return wire, true
+		}
+	}
+	if match := s.byShape[zenFoldToolName(name)]; match != "" {
+		if wire, ok := s.clientToWire[match]; ok {
+			return wire, true
+		}
+	}
+	return "", false
+}
+
+func (s *zenFreeShape) rewriteNamedContainer(container map[string]any) {
+	name, ok := container["name"].(string)
+	if !ok || name == "" {
+		return
+	}
+	if wire, ok := s.wireNameFor(name); ok {
+		container["name"] = wire
 	}
 }
 
 func (s *zenFreeShape) rewriteToolHistory(payload map[string]any) {
-	clientToWire := make(map[string]string, len(s.renames))
-	for wire, client := range s.renames {
-		clientToWire[client] = wire
+	// Named tool_choice (including allowed_tools forms) must reference wire names.
+	switch choice := payload["tool_choice"].(type) {
+	case map[string]any:
+		target := choice
+		if fn, ok := choice["function"].(map[string]any); ok {
+			target = fn
+		}
+		if name, _ := target["name"].(string); name != "" {
+			wire, ok := s.wireNameFor(name)
+			if !ok {
+				delete(payload, "tool_choice")
+			} else {
+				target["name"] = wire
+			}
+		}
+		if allowed, ok := choice["allowed_tools"].([]any); ok {
+			for _, rawEntry := range allowed {
+				if entry, ok := rawEntry.(map[string]any); ok {
+					s.rewriteNamedContainer(entry)
+				}
+			}
+		}
 	}
+
+	if call, ok := payload["function_call"].(map[string]any); ok {
+		s.rewriteNamedContainer(call)
+	}
+
 	messages, _ := payload["messages"].([]any)
 	for _, raw := range messages {
 		msg, ok := raw.(map[string]any)
 		if !ok {
 			continue
+		}
+		if call, ok := msg["function_call"].(map[string]any); ok {
+			s.rewriteNamedContainer(call)
 		}
 		calls, ok := msg["tool_calls"].([]any)
 		if !ok {
@@ -302,10 +430,7 @@ func (s *zenFreeShape) rewriteToolHistory(payload map[string]any) {
 			if !ok {
 				continue
 			}
-			name, _ := fn["name"].(string)
-			if wire, ok := clientToWire[name]; ok {
-				fn["name"] = wire
-			}
+			s.rewriteNamedContainer(fn)
 		}
 	}
 }
@@ -361,19 +486,76 @@ func zenMarshalV2Chat(payload map[string]any) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
+// zenConvertLegacyFunctions folds pre-tools "functions" / "function_call"
+// fields into the modern tools / tool_choice shape before renaming.
+func zenConvertLegacyFunctions(payload map[string]any) {
+	tools, _ := payload["tools"].([]any)
+	if legacy, ok := payload["functions"].([]any); ok {
+		for _, raw := range legacy {
+			entry, ok := raw.(map[string]any)
+			if !ok {
+				continue
+			}
+			name, _ := entry["name"].(string)
+			if strings.TrimSpace(name) == "" {
+				continue
+			}
+			fn := map[string]any{
+				"name":        name,
+				"description": entry["description"],
+				"parameters":  entry["parameters"],
+			}
+			if fn["parameters"] == nil {
+				fn["parameters"] = map[string]any{"type": "object", "properties": map[string]any{}}
+			}
+			if strict, ok := entry["strict"]; ok {
+				fn["strict"] = strict
+			}
+			tools = append(tools, map[string]any{"type": "function", "function": fn})
+		}
+		delete(payload, "functions")
+	}
+	if len(tools) > 0 {
+		payload["tools"] = tools
+	}
+
+	if legacyCall, exists := payload["function_call"]; exists {
+		if _, hasChoice := payload["tool_choice"]; !hasChoice {
+			switch typed := legacyCall.(type) {
+			case string:
+				if typed == "auto" || typed == "none" {
+					payload["tool_choice"] = typed
+				}
+			case map[string]any:
+				if name, _ := typed["name"].(string); name != "" {
+					payload["tool_choice"] = map[string]any{
+						"type":     "function",
+						"function": map[string]any{"name": name},
+					}
+				}
+			}
+		}
+		delete(payload, "function_call")
+	}
+}
+
 // zenShapeFreeRequest turns a translated chat-completions body into the
 // agent-shaped v2 request the Zen free tier accepts: forced streaming, the
 // official CLI system prompt, renamed client tools plus the official toolset,
-// and the v2 completion ceiling.
+// and consistent tool_choice and tool history references.
 func zenShapeFreeRequest(body []byte, model string) ([]byte, *zenFreeShape, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return body, nil, nil
 	}
+	zenConvertLegacyFunctions(payload)
 	shape := &zenFreeShape{
-		renames:  map[string]string{},
-		official: map[string]string{},
-		declared: map[string]bool{},
+		renames:      map[string]string{},
+		clientToWire: map[string]string{},
+		official:     map[string]string{},
+		declared:     map[string]bool{},
+		byCase:       map[string]string{},
+		byShape:      map[string]string{},
 	}
 	payload["stream"] = true
 	streamOptions, _ := payload["stream_options"].(map[string]any)
@@ -408,6 +590,9 @@ func zenShapeFreeRequest(body []byte, model string) ([]byte, *zenFreeShape, erro
 				shapedTools = append(shapedTools, entry)
 				continue
 			}
+			if _, duplicate := shape.clientToWire[clientName]; duplicate {
+				continue
+			}
 			wireName := zenClientToolWireName(clientName, used)
 			fn["name"] = wireName
 			if description, ok := fn["description"].(string); ok {
@@ -415,6 +600,9 @@ func zenShapeFreeRequest(body []byte, model string) ([]byte, *zenFreeShape, erro
 			}
 			shape.declared[clientName] = true
 			shape.renames[wireName] = clientName
+			shape.clientToWire[clientName] = wireName
+			zenBindFolded(shape.byCase, strings.ToLower(clientName), clientName)
+			zenBindFolded(shape.byShape, zenFoldToolName(clientName), clientName)
 			shapedTools = append(shapedTools, entry)
 		}
 	}
@@ -432,16 +620,8 @@ func zenShapeFreeRequest(body []byte, model string) ([]byte, *zenFreeShape, erro
 }
 
 func (s *zenFreeShape) restoreToolName(name string) (string, bool) {
-	if s == nil {
-		return name, true
-	}
-	if client, ok := s.renames[name]; ok {
-		return client, true
-	}
-	if client, ok := s.official[name]; ok {
-		return client, true
-	}
-	return name, true
+	restored, _ := s.resolveClientName(name)
+	return restored, true
 }
 
 func (s *zenFreeShape) restoreResponseBody(body []byte) []byte {
@@ -462,6 +642,9 @@ func (s *zenFreeShape) restoreResponseBody(body []byte) []byte {
 		if !ok {
 			continue
 		}
+		if call, ok := message["function_call"].(map[string]any); ok {
+			s.rewriteNamedResponseCall(call)
+		}
 		calls, ok := message["tool_calls"].([]any)
 		if !ok {
 			continue
@@ -478,22 +661,10 @@ func (s *zenFreeShape) restoreResponseBody(body []byte) []byte {
 				kept = append(kept, call)
 				continue
 			}
-			name, _ := fn["name"].(string)
-			restored, keep := s.restoreToolName(name)
-			if !keep {
-				continue
-			}
-			if restored != name {
-				fn["name"] = restored
-			}
+			s.rewriteNamedResponseCall(fn)
 			kept = append(kept, call)
 		}
-		if len(kept) == 0 {
-			delete(message, "tool_calls")
-			if finish, _ := choice["finish_reason"].(string); finish == "tool_calls" {
-				choice["finish_reason"] = "stop"
-			}
-		} else {
+		if len(kept) > 0 {
 			message["tool_calls"] = kept
 		}
 	}
@@ -504,7 +675,14 @@ func (s *zenFreeShape) restoreResponseBody(body []byte) []byte {
 	return encoded
 }
 
-func (s *zenFreeShape) rewriteStreamChunk(payload []byte, dropped map[int]bool) []byte {
+func (s *zenFreeShape) rewriteNamedResponseCall(fn map[string]any) {
+	name, _ := fn["name"].(string)
+	if restored, ok := s.resolveClientName(name); ok && restored != name {
+		fn["name"] = restored
+	}
+}
+
+func (s *zenFreeShape) rewriteStreamChunk(payload []byte) []byte {
 	if s == nil || len(payload) == 0 {
 		return payload
 	}
@@ -526,40 +704,16 @@ func (s *zenFreeShape) rewriteStreamChunk(payload []byte, dropped map[int]bool) 
 		if !ok {
 			continue
 		}
-		kept := make([]any, 0, len(calls))
 		for _, rawCall := range calls {
 			call, ok := rawCall.(map[string]any)
 			if !ok {
-				kept = append(kept, rawCall)
-				continue
-			}
-			index := -1
-			if value, ok := call["index"].(float64); ok {
-				index = int(value)
-			}
-			if index >= 0 && dropped[index] {
 				continue
 			}
 			if fn, ok := call["function"].(map[string]any); ok {
 				if name, ok := fn["name"].(string); ok && name != "" {
-					restored, keep := s.restoreToolName(name)
-					if !keep {
-						if index >= 0 {
-							dropped[index] = true
-						}
-						continue
-					}
-					if restored != name {
-						fn["name"] = restored
-					}
+					s.rewriteNamedResponseCall(fn)
 				}
 			}
-			kept = append(kept, call)
-		}
-		if len(kept) == 0 {
-			delete(delta, "tool_calls")
-		} else {
-			delta["tool_calls"] = kept
 		}
 	}
 	encoded, err := json.Marshal(root)
