@@ -1006,7 +1006,10 @@ func zenDialContextForProxy(proxyURL string, preferIPv6 bool) (func(context.Cont
 	}
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, errSplit := net.SplitHostPort(addr)
-		if preferIPv6 && errSplit == nil && net.ParseIP(host) == nil {
+		// Only pre-resolve IPv6 for direct connections. Through a SOCKS5/HTTP
+		// proxy the proxy resolves the hostname itself; forcing an IPv6 literal
+		// bypasses the proxy's family selection and can blackhole on IPv6 paths.
+		if preferIPv6 && (mode == proxyutil.ModeInherit || mode == proxyutil.ModeDirect || dialer == nil) && errSplit == nil && net.ParseIP(host) == nil {
 			if ips, errLookup := net.DefaultResolver.LookupIP(ctx, "ip6", host); errLookup == nil && len(ips) > 0 {
 				addr = net.JoinHostPort(ips[0].String(), port)
 			}
