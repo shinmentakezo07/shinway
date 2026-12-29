@@ -481,6 +481,13 @@ func resolveUsageSource(auth *shinwayauth.Auth, ctxAPIKey string) string {
 				}
 			}
 		}
+		if auth.Metadata != nil {
+			if keyName, ok := auth.Metadata["key_name"].(string); ok {
+				if trimmed := strings.TrimSpace(keyName); trimmed != "" {
+					return trimmed
+				}
+			}
+		}
 		if _, value := auth.AccountInfo(); value != "" {
 			return strings.TrimSpace(value)
 		}

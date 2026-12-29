@@ -7,6 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { useAuthStore, useUsagePrefsStore } from '@/stores';
 import { estimateRequestCost, formatUsd } from '@/utils/modelPricing';
+import { formatUpstreamCredential } from '@/utils/usageCredential';
 import {
   usageApi,
   type UsageGroupStat,
@@ -1301,9 +1302,12 @@ export function UsagePage() {
                                 {r.Model}
                               </td>
                               <td>{r.Provider || '-'}</td>
-                              <td className={styles.dim} title={r.APIKey}>
-                                {maskKey(r.APIKey)}
-                              </td>
+                              <td
+                                className={`${styles.dim} ${styles.truncate}`}
+                                title={`Upstream: ${(r.Source || '').trim() || '-'}\nClient key: ${r.APIKey || '-'}`}
+                              >
+                                {formatUpstreamCredential(r.Source, r.APIKey)}
+                                </td>
                               <td className={`${styles.truncate} ${styles.dim}`} title={r.Endpoint}>
                                 {r.Endpoint || '-'}
                               </td>
@@ -1356,10 +1360,18 @@ export function UsagePage() {
                                         {r.Alias || '-'} → {r.Model || '-'}
                                       </dd>
                                     </div>
-                                    <div className={styles.detailWide}>
-                                      <dt>{t('usage.col_endpoint')}</dt>
-                                      <dd>{r.Endpoint || '-'}</dd>
-                                    </div>
+                                  <div className={styles.detailWide}>
+                                    <dt>{t('usage.col_endpoint')}</dt>
+                                    <dd>{r.Endpoint || '-'}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>{t('usage.detail_credential')}</dt>
+                                    <dd>{(r.Source || '').trim() || '-'}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>{t('usage.detail_client_key')}</dt>
+                                    <dd>{maskKey(r.APIKey)}</dd>
+                                  </div>
                                     <div>
                                       <dt>{t('usage.col_tokens')}</dt>
                                       <dd>

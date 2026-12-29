@@ -46,6 +46,7 @@ import styles from './OpenCodePage.module.scss';
 
 interface KeyFormState {
   apiKey: string;
+  name: string;
   anonymous: boolean;
   baseUrl: string;
   selectedIds: string[];
@@ -55,6 +56,7 @@ interface KeyFormState {
 
 const emptyForm = (): KeyFormState => ({
   apiKey: '',
+  name: '',
   anonymous: false,
   baseUrl: OPENCODE_DEFAULT_BASE_URL,
   selectedIds: [],
@@ -156,6 +158,7 @@ export function OpenCodePage() {
       setShowKey(false);
       setForm({
         apiKey: key.api_key,
+        name: key.name ?? '',
         anonymous: Boolean(key.anonymous) || isAnonymousOpenCodeKey(key.api_key),
         baseUrl: key.base_url || OPENCODE_DEFAULT_BASE_URL,
         selectedIds: key.models.map((model) => model.name),
@@ -181,6 +184,7 @@ export function OpenCodePage() {
     setSaving(true);
     try {
       const baseUrl = form.baseUrl.trim() || OPENCODE_DEFAULT_BASE_URL;
+      const name = form.name.trim();
       const existingModels =
         editingIndex !== null
           ? status?.keys.find((key) => key.index === editingIndex)?.models ?? []
@@ -189,18 +193,25 @@ export function OpenCodePage() {
       if (editingIndex !== null) {
         await opencodeApi.patchKey(editingIndex, {
           'api-key': apiKey,
+          name,
           'base-url': baseUrl,
           models,
         });
       } else {
         const keys = (status?.keys ?? []).map((key) => ({
           'api-key': key.api_key,
+          ...(key.name ? { name: key.name } : {}),
           'base-url': key.base_url || OPENCODE_DEFAULT_BASE_URL,
           models: key.models,
           ...(key.prefix ? { prefix: key.prefix } : {}),
           ...(key.weight !== undefined ? { weight: key.weight } : {}),
         }));
-        keys.push({ 'api-key': apiKey, 'base-url': baseUrl, models });
+        keys.push({
+          'api-key': apiKey,
+          ...(name ? { name } : {}),
+          'base-url': baseUrl,
+          models,
+        });
         await opencodeApi.putKeys(keys);
       }
       setModalOpen(false);
@@ -564,6 +575,9 @@ export function OpenCodePage() {
                       </div>
                       <div className={styles.keyInfo}>
                         <div className={styles.keyMaskedRow}>
+                          {key.name && (
+                            <span className={styles.keyNameBadge}>{key.name}</span>
+                          )}
                           <span className={`${styles.keyMasked} ${styles.mono}`}>
                             {key.anonymous || isAnonymousOpenCodeKey(key.api_key)
                               ? t('opencode_page.anonymous_badge')
@@ -641,6 +655,13 @@ export function OpenCodePage() {
         }
       >
         <div className={styles.modalBody}>
+          <Input
+            label={t('opencode_page.key_name_label')}
+            placeholder={t('opencode_page.key_name_placeholder')}
+            value={form.name}
+            onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+            hint={t('opencode_page.key_name_hint')}
+          />
           <label className={styles.anonymousToggle}>
             <input
               type="checkbox"

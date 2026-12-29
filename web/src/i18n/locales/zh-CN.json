@@ -187,7 +187,7 @@
     "col_total": "总计",
     "col_avg_latency": "平均延迟",
     "records_title": "请求日志",
-    "search_placeholder": "搜索 request id、模型、source...",
+    "search_placeholder": "搜索请求 ID、模型、密钥名称、来源...",
     "failed_only": "仅失败",
     "no_data": "暂无用量数据",
     "no_records": "暂无请求记录",
@@ -230,7 +230,9 @@
     "live": "实时",
     "detail_request_id": "请求 ID",
     "detail_alias": "别名 → 模型",
-    "detail_tps_basis": "TPS 依据"
+    "detail_tps_basis": "TPS 依据",
+    "detail_credential": "上游密钥 / 标签",
+    "detail_client_key": "客户端 API 密钥"
   },
   "dashboard": {
     "current_config": "当前配置",
@@ -1530,7 +1532,10 @@
       "anonymous_label": "不使用 API Key（匿名免费层）",
       "anonymous_desc": "免费模型接受 OpenCode 公共凭证；WARP 轮换会自动处理限流。",
       "anonymous_badge": "匿名（无 API Key）",
-      "pool_note": "每个 WARP 池出口使用独立的 WARP 账号和出口 IP；出错时会自动切换。"
+      "pool_note": "每个 WARP 池出口使用独立的 WARP 账号和出口 IP；出错时会自动切换。",
+      "key_name_label": "密钥名称（可选）",
+      "key_name_placeholder": "例如：主账号、团队 A、个人",
+      "key_name_hint": "在请求和用量日志中作为凭据标签显示，方便识别每个请求使用了哪个 OpenCode 密钥。"
   },
   "system_info": {
     "title": "管理中心信息",

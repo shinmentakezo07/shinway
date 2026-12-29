@@ -187,7 +187,7 @@
     "col_total": "總計",
     "col_avg_latency": "平均延遲",
     "records_title": "請求日誌",
-    "search_placeholder": "搜尋 request id、模型、source...",
+    "search_placeholder": "搜尋請求 ID、模型、金鑰名稱、來源...",
     "failed_only": "僅失敗",
     "no_data": "暫無用量資料",
     "no_records": "暫無請求記錄",
@@ -230,7 +230,9 @@
     "live": "即時",
     "detail_request_id": "請求 ID",
     "detail_alias": "別名 → 模型",
-    "detail_tps_basis": "TPS 依據"
+    "detail_tps_basis": "TPS 依據",
+    "detail_credential": "上游金鑰 / 標籤",
+    "detail_client_key": "用戶端 API 金鑰"
   },
   "dashboard": {
     "current_config": "目前設定",
@@ -1556,7 +1558,10 @@
       "anonymous_label": "不使用 API Key（匿名免費層）",
       "anonymous_desc": "免費模型接受 OpenCode 公共憑證；WARP 輪換會自動處理限流。",
       "anonymous_badge": "匿名（無 API Key）",
-      "pool_note": "每個 WARP 池出口使用獨立的 WARP 帳號與出口 IP；出錯時會自動切換。"
+      "pool_note": "每個 WARP 池出口使用獨立的 WARP 帳號與出口 IP；出錯時會自動切換。",
+      "key_name_label": "金鑰名稱（選填）",
+      "key_name_placeholder": "例如：主帳號、團隊 A、個人",
+      "key_name_hint": "在請求與用量日誌中作為憑證標籤顯示，方便辨識每個請求使用了哪個 OpenCode 金鑰。"
   },
   "system_info": {
     "title": "管理中心資訊",

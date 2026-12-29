@@ -247,6 +247,11 @@ func (s *ConfigSynthesizer) synthesizeCodexStyleKeys(ctx *SynthesisContext, entr
 		if entry.DisableCooling {
 			metadata["disable_cooling"] = true
 		}
+		label := provider + "-apikey"
+		if name := strings.TrimSpace(entry.Name); name != "" {
+			label = name
+			metadata["key_name"] = name
+		}
 		if entry.Priority != 0 {
 			attrs["priority"] = strconv.Itoa(entry.Priority)
 		}
@@ -264,7 +269,7 @@ func (s *ConfigSynthesizer) synthesizeCodexStyleKeys(ctx *SynthesisContext, entr
 		a := &coreauth.Auth{
 			ID:         id,
 			Provider:   provider,
-			Label:      provider + "-apikey",
+			Label:      label,
 			Prefix:     prefix,
 			Status:     coreauth.StatusActive,
 			ProxyURL:   strings.TrimSpace(entry.ProxyURL),

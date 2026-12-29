@@ -16,6 +16,7 @@ export interface OpenCodeModelConfig {
 
 export interface OpenCodeKey {
   'api-key': string;
+  name?: string;
   'base-url': string;
   models: OpenCodeModelConfig[];
   prefix?: string;
@@ -27,6 +28,7 @@ export interface OpenCodeKey {
 export interface OpenCodeKeyStatus {
   index: number;
   api_key: string;
+  name?: string;
   api_key_masked: string;
   anonymous?: boolean;
   base_url: string;

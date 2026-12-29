@@ -46,6 +46,7 @@ var openCodeCatalogCache = struct {
 type openCodeKeyStatus struct {
 	Index      int               `json:"index"`
 	APIKey     string            `json:"api_key"`
+	Name       string            `json:"name,omitempty"`
 	MaskedKey  string            `json:"api_key_masked"`
 	Anonymous  bool              `json:"anonymous"`
 	BaseURL    string            `json:"base_url"`
@@ -116,6 +117,7 @@ func (h *Handler) openCodeKeyStatuses() ([]openCodeKeyStatus, int, int) {
 		keys = append(keys, openCodeKeyStatus{
 			Index:      i,
 			APIKey:     entry.APIKey,
+			Name:       strings.TrimSpace(entry.Name),
 			MaskedKey:  maskOpenCodeAPIKey(entry.APIKey),
 			Anonymous:  strings.EqualFold(strings.TrimSpace(entry.APIKey), openCodeAnonymousAPIKey),
 			BaseURL:    entry.BaseURL,

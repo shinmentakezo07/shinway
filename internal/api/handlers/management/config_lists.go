@@ -1787,6 +1787,7 @@ func (h *Handler) PutZenKeys(c *gin.Context) {
 func (h *Handler) PatchZenKey(c *gin.Context) {
 	type zenKeyPatch struct {
 		APIKey         *string            `json:"api-key"`
+		Name           *string            `json:"name"`
 		Priority       *int               `json:"priority"`
 		Weight         json.RawMessage    `json:"weight"`
 		Prefix         *string            `json:"prefix"`
@@ -1831,6 +1832,9 @@ func (h *Handler) PatchZenKey(c *gin.Context) {
 	entry := h.cfg.ZenKey[targetIndex]
 	if body.Value.APIKey != nil {
 		entry.APIKey = strings.TrimSpace(*body.Value.APIKey)
+	}
+	if body.Value.Name != nil {
+		entry.Name = strings.TrimSpace(*body.Value.Name)
 	}
 	if body.Value.Priority != nil {
 		entry.Priority = *body.Value.Priority

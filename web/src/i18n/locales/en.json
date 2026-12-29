@@ -187,7 +187,7 @@
     "col_total": "Total",
     "col_avg_latency": "Avg latency",
     "records_title": "Request Log",
-    "search_placeholder": "Search request id, model, source...",
+    "search_placeholder": "Search request id, model, key name, source...",
     "failed_only": "Failed only",
     "no_data": "No usage data yet",
     "no_records": "No requests recorded",
@@ -230,7 +230,9 @@
     "live": "LIVE",
     "detail_request_id": "Request ID",
     "detail_alias": "Alias → Model",
-    "detail_tps_basis": "TPS basis"
+    "detail_tps_basis": "TPS basis",
+    "detail_credential": "Upstream key / label",
+    "detail_client_key": "Client API key"
   },
   "dashboard": {
     "current_config": "Current Configuration",
@@ -1530,7 +1532,10 @@
       "anonymous_label": "Use without an API key (anonymous free tier)",
       "anonymous_desc": "Free models accept the public OpenCode credential; WARP rotation handles rate limits.",
       "anonymous_badge": "Anonymous (no API key)",
-      "pool_note": "Each WARP pool exit uses its own WARP account and egress IP; requests rotate automatically on errors."
+      "pool_note": "Each WARP pool exit uses its own WARP account and egress IP; requests rotate automatically on errors.",
+      "key_name_label": "Key name (optional)",
+      "key_name_placeholder": "e.g. Main account, Team A, Personal",
+      "key_name_hint": "Shown as the credential label in request and usage logs so you can tell which OpenCode key handled each request."
   },
   "system_info": {
     "title": "Management Center Info",
