@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shinmentakezo07/shinway/v7/internal/translator/common"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
@@ -28,6 +29,13 @@ type ConvertAnthropicResponseToOpenAIParams struct {
 	Usage        claudeUsageTokens
 	// Tool calls accumulator for streaming
 	ToolCallsAccumulator map[int]*ToolCallAccumulator
+	// ToolCallIndexes remaps Anthropic content-block indexes to dense OpenAI
+	// tool-call ordinals (0, 1, 2, ...) for the streaming path. Anthropic
+	// numbers every content block in a message, so a tool_use block that
+	// follows a text block has block index 1; OpenAI clients accumulate
+	// delta.tool_calls keyed by index and expect the ordinals to start at 0
+	// with no gaps, or they drop the tool call before executing it.
+	ToolCallIndexes *common.ToolCallIndexMapper
 	// IncludeUsage mirrors OpenAI stream_options.include_usage. When true the
 	// translator emits a final choices:[] chunk carrying the usage totals.
 	IncludeUsage bool
@@ -96,10 +104,11 @@ func (u claudeUsageTokens) OpenAIUsage() (promptTokens, completionTokens, totalT
 func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, originalRequestRawJSON, requestRawJSON, rawJSON []byte, param *any) [][]byte {
 	if *param == nil {
 		*param = &ConvertAnthropicResponseToOpenAIParams{
-			CreatedAt:    0,
-			ResponseID:   "",
-			FinishReason: "",
-			IncludeUsage: gjson.GetBytes(originalRequestRawJSON, "stream_options.include_usage").Bool(),
+			CreatedAt:       0,
+			ResponseID:      "",
+			FinishReason:    "",
+			ToolCallIndexes: common.NewToolCallIndexMapper(),
+			IncludeUsage:    gjson.GetBytes(originalRequestRawJSON, "stream_options.include_usage").Bool(),
 		}
 	}
 
@@ -145,6 +154,9 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 			if (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator == nil {
 				(*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator = make(map[int]*ToolCallAccumulator)
 			}
+			if (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallIndexes == nil {
+				(*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallIndexes = common.NewToolCallIndexMapper()
+			}
 			(*param).(*ConvertAnthropicResponseToOpenAIParams).Usage.Merge(message.Get("usage"))
 		}
 		return [][]byte{template}
@@ -169,11 +181,18 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 					Name: toolName,
 				}
 
+				// Anthropic block indexes count text/thinking blocks too, so
+				// they cannot be used as OpenAI tool_calls indexes: clients
+				// accumulate delta.tool_calls keyed by index and expect dense
+				// zero-based tool-call ordinals. Remap the block index to the
+				// next dense ordinal instead.
+				toolCallIndex := (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallIndexes.Assign(index)
+
 				// Emit the id/type/name immediately, matching OpenAI's real
 				// streaming shape: the first tool_calls delta chunk carries
 				// id+type+function.name with empty arguments; argument text
 				// arrives in later chunks keyed by the same index.
-				template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", index)
+				template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", toolCallIndex)
 				template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.id", toolCallID)
 				template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.type", "function")
 				template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.function.name", toolName)
@@ -248,7 +267,11 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 					}
 					accumulator.Arguments.WriteString(partialJSON.String())
 					if partialJSON.String() != "" {
-						template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", index)
+						// Emit the dense tool-call ordinal, not the Anthropic
+						// content-block index, so clients concatenating
+						// arguments by index see a gap-free sequence.
+						toolCallIndex := (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallIndexes.Assign(index)
+						template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", toolCallIndex)
 						template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.function.arguments", partialJSON.String())
 						return [][]byte{template}
 					}
@@ -293,7 +316,8 @@ func ConvertClaudeResponseToOpenAI(_ context.Context, modelName string, original
 			if accumulator, exists := (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator[index]; exists {
 				delete((*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallsAccumulator, index)
 				if accumulator.Arguments.Len() == 0 {
-					template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", index)
+					toolCallIndex := (*param).(*ConvertAnthropicResponseToOpenAIParams).ToolCallIndexes.Assign(index)
+					template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.index", toolCallIndex)
 					template, _ = sjson.SetBytes(template, "choices.0.delta.tool_calls.0.function.arguments", "{}")
 					return [][]byte{template}
 				}
