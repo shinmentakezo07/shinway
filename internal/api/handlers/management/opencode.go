@@ -17,6 +17,10 @@ import (
 
 const openCodeCatalogTTL = 10 * time.Minute
 
+// openCodeAnonymousAPIKey is the public credential the OpenCode free tier
+// accepts when no Zen API key is configured.
+const openCodeAnonymousAPIKey = "public"
+
 // openCodeCatalogURL is overridable in tests.
 var openCodeCatalogURL = "https://models.opencode.ai/api.json"
 
@@ -43,6 +47,7 @@ type openCodeKeyStatus struct {
 	Index      int               `json:"index"`
 	APIKey     string            `json:"api_key"`
 	MaskedKey  string            `json:"api_key_masked"`
+	Anonymous  bool              `json:"anonymous"`
 	BaseURL    string            `json:"base_url"`
 	Prefix     string            `json:"prefix,omitempty"`
 	Weight     *int              `json:"weight,omitempty"`
@@ -64,6 +69,9 @@ func maskOpenCodeAPIKey(key string) string {
 	trimmed := strings.TrimSpace(key)
 	if trimmed == "" {
 		return ""
+	}
+	if strings.EqualFold(trimmed, openCodeAnonymousAPIKey) {
+		return "Anonymous"
 	}
 	if len(trimmed) <= 8 {
 		return strings.Repeat("*", len(trimmed))
@@ -109,6 +117,7 @@ func (h *Handler) openCodeKeyStatuses() ([]openCodeKeyStatus, int, int) {
 			Index:      i,
 			APIKey:     entry.APIKey,
 			MaskedKey:  maskOpenCodeAPIKey(entry.APIKey),
+			Anonymous:  strings.EqualFold(strings.TrimSpace(entry.APIKey), openCodeAnonymousAPIKey),
 			BaseURL:    entry.BaseURL,
 			Prefix:     entry.Prefix,
 			Weight:     entry.Weight,

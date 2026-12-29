@@ -73,6 +73,27 @@ func TestGetOpenCodeStatus(t *testing.T) {
 	}
 }
 
+func TestGetOpenCodeStatusAnonymousKey(t *testing.T) {
+	isolateWarpEnv(t)
+	cfg := &config.Config{ZenKey: []config.ZenKey{{
+		APIKey:  "public",
+		BaseURL: config.ZenProviderBaseURL,
+		Models:  []config.ZenModel{{Name: "deepseek-v4.1-flash-free"}},
+	}}}
+	h := NewHandlerWithoutConfigFilePath(cfg, nil)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v0/management/opencode/status", nil)
+	h.GetOpenCodeStatus(ctx)
+	var payload openCodeStatusResponse
+	if errDecode := json.Unmarshal(recorder.Body.Bytes(), &payload); errDecode != nil {
+		t.Fatalf("decode response: %v", errDecode)
+	}
+	if len(payload.Keys) != 1 || !payload.Keys[0].Anonymous || payload.Keys[0].MaskedKey != "Anonymous" {
+		t.Fatalf("anonymous key status = %+v", payload.Keys)
+	}
+}
+
 func TestAutoSetupOpenCodeEnablesWarp(t *testing.T) {
 	isolateWarpEnv(t)
 	configPath := filepath.Join(t.TempDir(), "config.yaml")

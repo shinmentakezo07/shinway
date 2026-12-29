@@ -28,6 +28,7 @@ export interface OpenCodeKeyStatus {
   index: number;
   api_key: string;
   api_key_masked: string;
+  anonymous?: boolean;
   base_url: string;
   prefix?: string;
   weight?: number;

@@ -179,6 +179,11 @@ func (cfg *Config) SanitizeZenKeys() {
 	}
 	for i := range cfg.ZenKey {
 		cfg.ZenKey[i].BaseURL = normalizeZenBaseURL(cfg.ZenKey[i].BaseURL)
+		if strings.TrimSpace(cfg.ZenKey[i].APIKey) == "" {
+			// An empty Zen key means the anonymous free tier (the upstream
+			// public credential).
+			cfg.ZenKey[i].APIKey = "public"
+		}
 	}
 	cfg.ZenKey = sanitizeCodexKeyEntries(cfg.ZenKey)
 }

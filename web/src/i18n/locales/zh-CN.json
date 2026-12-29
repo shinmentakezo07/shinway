@@ -1510,7 +1510,11 @@
       "search_placeholder": "搜索模型…",
       "ctx_value": "{{value}} 上下文",
       "model_meta_reasoning": "推理",
-      "model_meta_tools": "工具"
+      "model_meta_tools": "工具",
+      "anonymous_label": "不使用 API Key（匿名免费层）",
+      "anonymous_desc": "免费模型接受 OpenCode 公共凭证；WARP 轮换会自动处理限流。",
+      "anonymous_badge": "匿名（无 API Key）",
+      "pool_note": "每个 WARP 池出口使用独立的 WARP 账号和出口 IP；出错时会自动切换。"
   },
   "system_info": {
     "title": "管理中心信息",

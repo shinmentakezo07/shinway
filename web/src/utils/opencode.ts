@@ -4,7 +4,12 @@
 
 import type { OpenCodeCatalogModel, OpenCodeModelConfig } from '@/services/api/opencode';
 
-export const OPENCODE_DEFAULT_BASE_URL = 'https://opencode.ai/zen/v1';
+export const OPENCODE_DEFAULT_BASE_URL = 'https://opencode.ai/inference/openai/v1';
+export const OPENCODE_ANONYMOUS_API_KEY = 'public';
+
+export function isAnonymousOpenCodeKey(key: string | undefined | null): boolean {
+  return (key ?? '').trim().toLowerCase() === OPENCODE_ANONYMOUS_API_KEY;
+}
 
 export function maskOpenCodeKey(key: string): string {
   const trimmed = key.trim();

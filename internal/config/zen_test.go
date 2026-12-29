@@ -25,6 +25,26 @@ func TestSanitizeZenKeysDefaultsBaseURL(t *testing.T) {
 	}
 }
 
+func TestSanitizeZenKeysDefaultsAnonymousKey(t *testing.T) {
+	cfg, errParse := ParseConfigBytes([]byte(`zen-api-key:
+  - base-url: https://opencode.ai/zen/v1
+    models:
+      - name: deepseek-v4.1-flash-free
+`))
+	if errParse != nil {
+		t.Fatalf("ParseConfigBytes() error = %v", errParse)
+	}
+	if len(cfg.ZenKey) != 1 {
+		t.Fatalf("len(ZenKey) = %d, want 1", len(cfg.ZenKey))
+	}
+	if cfg.ZenKey[0].APIKey != "public" {
+		t.Fatalf("ZenKey[0].APIKey = %q, want public", cfg.ZenKey[0].APIKey)
+	}
+	if cfg.ZenKey[0].BaseURL != ZenProviderBaseURL {
+		t.Fatalf("ZenKey[0].BaseURL = %q, want %q", cfg.ZenKey[0].BaseURL, ZenProviderBaseURL)
+	}
+}
+
 func TestSanitizeZenKeysTrimsBaseURL(t *testing.T) {
 	cfg := &Config{
 		ZenKey: []ZenKey{

@@ -1510,7 +1510,11 @@
       "search_placeholder": "Search models…",
       "ctx_value": "{{value}} ctx",
       "model_meta_reasoning": "Reasoning",
-      "model_meta_tools": "Tools"
+      "model_meta_tools": "Tools",
+      "anonymous_label": "Use without an API key (anonymous free tier)",
+      "anonymous_desc": "Free models accept the public OpenCode credential; WARP rotation handles rate limits.",
+      "anonymous_badge": "Anonymous (no API key)",
+      "pool_note": "Each WARP pool exit uses its own WARP account and egress IP; requests rotate automatically on errors."
   },
   "system_info": {
     "title": "Management Center Info",

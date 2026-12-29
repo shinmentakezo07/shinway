@@ -1536,7 +1536,11 @@
       "search_placeholder": "搜尋模型…",
       "ctx_value": "{{value}} 上下文",
       "model_meta_reasoning": "推理",
-      "model_meta_tools": "工具"
+      "model_meta_tools": "工具",
+      "anonymous_label": "不使用 API Key（匿名免費層）",
+      "anonymous_desc": "免費模型接受 OpenCode 公共憑證；WARP 輪換會自動處理限流。",
+      "anonymous_badge": "匿名（無 API Key）",
+      "pool_note": "每個 WARP 池出口使用獨立的 WARP 帳號與出口 IP；出錯時會自動切換。"
   },
   "system_info": {
     "title": "管理中心資訊",

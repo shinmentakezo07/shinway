@@ -322,6 +322,22 @@ func (h *Handler) warpSidecarStatus(endpoint string, reachable bool) warpSidecar
 	}
 	status.HealthURL = fmt.Sprintf("http://%s/readyz", net.JoinHostPort(healthHost, warpHealthPort()))
 	status.Ready, status.Detail = probeWarpReady(status.HealthURL)
+	poolSize := warpPoolSize()
+	baseHealth, errHealth := strconv.Atoi(warpHealthPort())
+	if errHealth == nil {
+		readyExits := 0
+		for index := 0; index < poolSize; index++ {
+			addr := net.JoinHostPort(healthHost, strconv.Itoa(baseHealth+index))
+			conn, errDial := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+			if errDial == nil {
+				_ = conn.Close()
+				readyExits++
+			}
+		}
+		if readyExits > status.Running {
+			status.Running = readyExits
+		}
+	}
 	status.CanStart = !status.Ready && !reachable && !managed && !starting && launcher != ""
 	return status
 }

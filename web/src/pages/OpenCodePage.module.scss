@@ -486,6 +486,45 @@
   gap: $spacing-md;
 }
 
+.anonymousToggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-secondary) 70%, transparent);
+  cursor: pointer;
+
+  input {
+    margin-top: 3px;
+    accent-color: var(--primary-color);
+  }
+}
+
+.anonymousText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.anonymousTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.anonymousDesc {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.poolNote {
+  margin: $spacing-sm 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 .eyeButton {
   display: inline-flex;
   align-items: center;

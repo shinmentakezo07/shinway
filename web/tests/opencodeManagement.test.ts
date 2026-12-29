@@ -4,6 +4,7 @@ import {
   buildSelectedOpenCodeModels,
   freeCatalogModelIds,
   formatContextLength,
+  isAnonymousOpenCodeKey,
   maskOpenCodeKey,
   openCodeModelIsFree,
 } from '../src/utils/opencode';
@@ -41,7 +42,13 @@ describe('OpenCode management helpers', () => {
         { id: 'c-free', name: 'C', free: true },
       ])
     ).toEqual(['a-free', 'c-free']);
-    expect(OPENCODE_DEFAULT_BASE_URL).toBe('https://opencode.ai/zen/v1');
+    expect(OPENCODE_DEFAULT_BASE_URL).toBe('https://opencode.ai/inference/openai/v1');
+  });
+
+  test('recognizes anonymous public credentials', () => {
+    expect(isAnonymousOpenCodeKey('public')).toBe(true);
+    expect(isAnonymousOpenCodeKey(' PUBLIC ')).toBe(true);
+    expect(isAnonymousOpenCodeKey('oc-abc')).toBe(false);
   });
 
   test('formats context lengths', () => {

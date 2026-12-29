@@ -35,15 +35,18 @@ import {
 } from '@/services/api';
 import {
   OPENCODE_DEFAULT_BASE_URL,
+  OPENCODE_ANONYMOUS_API_KEY,
   buildSelectedOpenCodeModels,
   formatContextLength,
   freeCatalogModelIds,
+  isAnonymousOpenCodeKey,
   maskOpenCodeKey,
 } from '@/utils/opencode';
 import styles from './OpenCodePage.module.scss';
 
 interface KeyFormState {
   apiKey: string;
+  anonymous: boolean;
   baseUrl: string;
   selectedIds: string[];
   search: string;
@@ -52,6 +55,7 @@ interface KeyFormState {
 
 const emptyForm = (): KeyFormState => ({
   apiKey: '',
+  anonymous: false,
   baseUrl: OPENCODE_DEFAULT_BASE_URL,
   selectedIds: [],
   search: '',
@@ -152,6 +156,7 @@ export function OpenCodePage() {
       setShowKey(false);
       setForm({
         apiKey: key.api_key,
+        anonymous: Boolean(key.anonymous) || isAnonymousOpenCodeKey(key.api_key),
         baseUrl: key.base_url || OPENCODE_DEFAULT_BASE_URL,
         selectedIds: key.models.map((model) => model.name),
         search: '',
@@ -164,7 +169,7 @@ export function OpenCodePage() {
   );
 
   const handleSaveKey = useCallback(async () => {
-    const apiKey = form.apiKey.trim();
+    const apiKey = form.anonymous ? OPENCODE_ANONYMOUS_API_KEY : form.apiKey.trim();
     if (!apiKey) {
       showNotification(t('opencode_page.api_key_required'), 'warning');
       return;
@@ -452,6 +457,7 @@ export function OpenCodePage() {
               </div>
             </div>
           </div>
+          <p className={styles.poolNote}>{t('opencode_page.pool_note')}</p>
           {status?.needs_setup && (
             <div className={styles.setupBanner}>
               <span>{t('opencode_page.needs_setup_hint')}</span>
@@ -559,7 +565,9 @@ export function OpenCodePage() {
                       <div className={styles.keyInfo}>
                         <div className={styles.keyMaskedRow}>
                           <span className={`${styles.keyMasked} ${styles.mono}`}>
-                            {key.api_key_masked || maskOpenCodeKey(key.api_key)}
+                            {key.anonymous || isAnonymousOpenCodeKey(key.api_key)
+                              ? t('opencode_page.anonymous_badge')
+                              : key.api_key_masked || maskOpenCodeKey(key.api_key)}
                           </span>
                           {key.free_models.length > 0 && (
                             <span className={styles.freeCountBadge}>
@@ -633,32 +641,59 @@ export function OpenCodePage() {
         }
       >
         <div className={styles.modalBody}>
-          <Input
-            label={t('opencode_page.api_key')}
-            placeholder="oc-..."
-            type={showKey ? 'text' : 'password'}
-            value={form.apiKey}
-            onChange={(event) => setForm((prev) => ({ ...prev, apiKey: event.target.value }))}
-            hint={t('opencode_page.api_key_hint')}
-            rightElement={
-              <button
-                type="button"
-                className={styles.eyeButton}
-                onClick={() => setShowKey((value) => !value)}
-                aria-label={showKey ? t('opencode_page.hide_key') : t('opencode_page.show_key')}
+          <label className={styles.anonymousToggle}>
+            <input
+              type="checkbox"
+              checked={form.anonymous}
+              onChange={(event) =>
+                setForm((prev) => ({
+                  ...prev,
+                  anonymous: event.target.checked,
+                  apiKey: event.target.checked ? '' : prev.apiKey,
+                }))
+              }
+            />
+            <span className={styles.anonymousText}>
+              <span className={styles.anonymousTitle}>
+                {t('opencode_page.anonymous_label')}
+              </span>
+              <span className={styles.anonymousDesc}>
+                {t('opencode_page.anonymous_desc')}
+              </span>
+            </span>
+          </label>
+          {!form.anonymous && (
+            <>
+              <Input
+                label={t('opencode_page.api_key')}
+                placeholder="oc-..."
+                type={showKey ? 'text' : 'password'}
+                value={form.apiKey}
+                onChange={(event) =>
+                  setForm((prev) => ({ ...prev, apiKey: event.target.value }))
+                }
+                hint={t('opencode_page.api_key_hint')}
+                rightElement={
+                  <button
+                    type="button"
+                    className={styles.eyeButton}
+                    onClick={() => setShowKey((value) => !value)}
+                    aria-label={showKey ? t('opencode_page.hide_key') : t('opencode_page.show_key')}
+                  >
+                    {showKey ? <IconEyeOff size={16} /> : <IconEye size={16} />}
+                  </button>
+                }
+              />
+              <a
+                href="https://opencode.ai/auth"
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.keyLink}
               >
-                {showKey ? <IconEyeOff size={16} /> : <IconEye size={16} />}
-              </button>
-            }
-          />
-          <a
-            href="https://opencode.ai/auth"
-            target="_blank"
-            rel="noopener noreferrer"
-            className={styles.keyLink}
-          >
-            {t('opencode_page.get_key')} <IconExternalLink size={12} />
-          </a>
+                {t('opencode_page.get_key')} <IconExternalLink size={12} />
+              </a>
+            </>
+          )}
           <Input
             label={t('opencode_page.base_url')}
             placeholder={OPENCODE_DEFAULT_BASE_URL}
