@@ -41,15 +41,19 @@ var (
 // access token, the current x-client-version fingerprint, and a fresh
 // conversation identity per upstream attempt.
 type FreePiExecutor struct {
-	compat *OpenAICompatExecutor
-	cfg    *config.Config
+	compat     *OpenAICompatExecutor
+	cfg        *config.Config
+	baseURL    string
+	apiBaseURL string
 }
 
 // NewFreePiExecutor creates a new Free Pi executor.
 func NewFreePiExecutor(cfg *config.Config) *FreePiExecutor {
 	return &FreePiExecutor{
-		compat: NewOpenAICompatExecutor(FreePiProvider, cfg),
-		cfg:    cfg,
+		compat:     NewOpenAICompatExecutor(FreePiProvider, cfg),
+		cfg:        cfg,
+		baseURL:    freepiauth.FreePiBaseURL,
+		apiBaseURL: FreePiAPIBaseURL,
 	}
 }
 
@@ -57,23 +61,35 @@ func NewFreePiExecutor(cfg *config.Config) *FreePiExecutor {
 func (e *FreePiExecutor) Identifier() string { return FreePiProvider }
 
 // prepareAuth clones auth and populates the OpenAI-compat credential attributes
-// (base_url, api_key) plus the upstream fingerprint headers. A fresh
-// x-session-id is minted on every call: upstream allows one in-flight request
+// (base_url, api_key) plus the upstream fingerprint headers for one turn.
+// x-session-id and x-turn-id match the ones used for the turn's /ads/next
+// request; x-freepi-ad-token carries the rendered ad's click_token. A fresh
+// turn is minted per upstream attempt: upstream allows one in-flight request
 // per session id, so a stable id would serialise turns on one account.
-func (e *FreePiExecutor) prepareAuth(auth *shinwayauth.Auth) *shinwayauth.Auth {
+func (e *FreePiExecutor) prepareAuth(auth *shinwayauth.Auth, turn *freePiTurn) *shinwayauth.Auth {
 	if auth == nil {
 		return nil
+	}
+	if turn == nil {
+		turn = newFreePiTurn()
 	}
 	cloned := auth.Clone()
 	if cloned.Attributes == nil {
 		cloned.Attributes = make(map[string]string)
 	}
-	cloned.Attributes["base_url"] = FreePiAPIBaseURL
+	cloned.Attributes["base_url"] = e.freePiAPIBaseURL()
 	if token := freePiCreds(auth); token != "" {
 		cloned.Attributes["api_key"] = token
 	}
 	cloned.Attributes["header:x-client-version"] = freepiauth.ClientVersion()
-	cloned.Attributes["header:x-session-id"] = "fpgw-r-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	cloned.Attributes["header:x-session-id"] = turn.sessionID
+	cloned.Attributes["header:x-turn-id"] = turn.turnID
+	applyFreePiClientHeaders(cloned.Attributes)
+	if turn.adToken != "" {
+		cloned.Attributes["header:x-freepi-ad-token"] = turn.adToken
+	} else {
+		delete(cloned.Attributes, "header:x-freepi-ad-token")
+	}
 	return cloned
 }
 
@@ -110,6 +126,30 @@ func freePiAuthID(auth *shinwayauth.Auth) string {
 	return auth.ID
 }
 
+// freePiSessionID returns the long-lived CLI-style session id for an account.
+// The official CLI reuses one x-session-id for its whole session (and persists
+// it), so reusing a deterministic UUID per credential avoids piling up the
+// account's limited session slots. Retries that need a fresh session call
+// newFreePiTurnFor(..., true) instead.
+func freePiSessionID(auth *shinwayauth.Auth) string {
+	if auth == nil || auth.ID == "" {
+		return uuid.NewString()
+	}
+	id := uuid.NewSHA1(uuid.NameSpaceURL, []byte("freepi-session:"+auth.ID))
+	// Present as UUIDv4 like the CLI's randomUUID() sessions.
+	id[6] = (id[6] & 0x0f) | 0x40
+	id[8] = (id[8] & 0x3f) | 0x80
+	return id.String()
+}
+
+func newFreePiTurnFor(auth *shinwayauth.Auth, freshSession bool) *freePiTurn {
+	turn := newFreePiTurn()
+	if !freshSession {
+		turn.sessionID = freePiSessionID(auth)
+	}
+	return turn
+}
+
 // withFreshIdentity returns a copy of req prepared for one upstream attempt:
 // the model id is normalized (stats_id forms like
 // "deepseek/deepseek-v4.1-flash-1017" are silently rerouted by upstream to the
@@ -118,9 +158,47 @@ func freePiAuthID(auth *shinwayauth.Auth) string {
 // previous marker is replaced, never stacked.
 func withFreshIdentity(req shinwayexecutor.Request, sourceFormat string) shinwayexecutor.Request {
 	req.Model = freepiauth.NormalizeModelID(req.Model)
+	if isFreePiOpenAISource(sourceFormat) {
+		req.Payload = withFreePiCLIBodyDefaults(req.Payload)
+	}
 	note := "<!-- fpgw-t-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12] + " -->"
 	req.Payload = injectFreePiMarker(req.Payload, sourceFormat, note)
 	return req
+}
+
+func isFreePiOpenAISource(sourceFormat string) bool {
+	switch strings.ToLower(strings.TrimSpace(sourceFormat)) {
+	case "", "openai":
+		return true
+	default:
+		return false
+	}
+}
+
+// withFreePiCLIBodyDefaults mirrors the OpenAI-compatible body fields pi-ai
+// always sets for free-pi-cli: store=false, include_usage on streams, and the
+// max_completion_tokens field name (the CLI does not use max_tokens).
+func withFreePiCLIBodyDefaults(payload []byte) []byte {
+	if len(payload) == 0 {
+		return payload
+	}
+	if out, errSet := sjson.SetBytes(payload, "store", false); errSet == nil {
+		payload = out
+	}
+	if gjson.GetBytes(payload, "stream").Bool() {
+		if out, errSet := sjson.SetBytes(payload, "stream_options.include_usage", true); errSet == nil {
+			payload = out
+		}
+	}
+	if maxTokens := gjson.GetBytes(payload, "max_tokens"); maxTokens.Exists() && !gjson.GetBytes(payload, "max_completion_tokens").Exists() {
+		if out, errSet := sjson.SetRawBytes(payload, "max_completion_tokens", []byte(maxTokens.Raw)); errSet == nil {
+			payload = out
+		}
+		if out, errDel := sjson.DeleteBytes(payload, "max_tokens"); errDel == nil {
+			payload = out
+		}
+	}
+	return payload
 }
 
 func injectFreePiMarker(payload []byte, sourceFormat, note string) []byte {
@@ -376,6 +454,8 @@ func (e *FreePiExecutor) noteFreePiRetry(ctx context.Context, auth *shinwayauth.
 		e.resetFreePiSessions(ctx, auth)
 	case isFreePiConcurrent(err):
 		log.Warnf("freepi: session busy (concurrent, auth=%s, attempt=%d), retrying with a fresh session id", freePiAuthID(auth), attempt)
+	case isFreePiAdsRequired(err):
+		log.Warnf("freepi: ads_required (auth=%s, attempt=%d), fetching a fresh ad and retrying", freePiAuthID(auth), attempt)
 	default:
 		log.Warnf("freepi: upstream error (auth=%s, attempt=%d), retrying: %v", freePiAuthID(auth), attempt, err)
 	}
@@ -456,7 +536,7 @@ func (e *FreePiExecutor) resetFreePiSessions(ctx context.Context, auth *shinwaya
 	if token == "" {
 		return false
 	}
-	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, freepiauth.FreePiBaseURL+"/session/reset", nil)
+	req, errReq := http.NewRequestWithContext(ctx, http.MethodPost, e.freePiBaseURL()+"/session/reset", nil)
 	if errReq != nil {
 		log.Warnf("freepi: build session/reset request (auth=%s): %v", freePiAuthID(auth), errReq)
 		return false
@@ -490,12 +570,15 @@ func (e *FreePiExecutor) resetFreePiSessions(ctx context.Context, auth *shinwaya
 // Execute performs a non-streaming chat completion request to Free Pi.
 func (e *FreePiExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
 	e.ensureVersion(ctx, auth)
+	sourceFormat := opts.SourceFormat.String()
 	var (
 		resp shinwayexecutor.Response
 		err  error
 	)
 	for attempt := 1; attempt <= freePiMaxAttempts; attempt++ {
-		resp, err = e.compat.Execute(ctx, e.prepareAuth(auth), withFreshIdentity(req, opts.SourceFormat.String()), opts)
+		turn := newFreePiTurnFor(auth, attempt > 1)
+		e.prepareFreePiAd(ctx, auth, turn, req.Payload, sourceFormat)
+		resp, err = e.compat.Execute(ctx, e.prepareAuth(auth, turn), withFreshIdentity(req, sourceFormat), opts)
 		if err == nil {
 			if isFreePiOwnerRefusalBody(resp.Payload) {
 				if attempt <= freePiRefusalRetries && ctx.Err() == nil {
@@ -526,12 +609,15 @@ func (e *FreePiExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, re
 // ExecuteStream performs a streaming chat completion request to Free Pi.
 func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (*shinwayexecutor.StreamResult, error) {
 	e.ensureVersion(ctx, auth)
+	sourceFormat := opts.SourceFormat.String()
 	var (
 		result *shinwayexecutor.StreamResult
 		err    error
 	)
 	for attempt := 1; attempt <= freePiMaxAttempts; attempt++ {
-		result, err = e.compat.ExecuteStream(ctx, e.prepareAuth(auth), withFreshIdentity(req, opts.SourceFormat.String()), opts)
+		turn := newFreePiTurnFor(auth, attempt > 1)
+		e.prepareFreePiAd(ctx, auth, turn, req.Payload, sourceFormat)
+		result, err = e.compat.ExecuteStream(ctx, e.prepareAuth(auth, turn), withFreshIdentity(req, sourceFormat), opts)
 		if err == nil {
 			buffered, refused, open := freePiRefusalPeek(result.Chunks)
 			if refused {
@@ -575,19 +661,19 @@ func (e *FreePiExecutor) PrepareRequest(req *http.Request, auth *shinwayauth.Aut
 	if req != nil {
 		e.ensureVersion(req.Context(), auth)
 	}
-	return e.compat.PrepareRequest(req, e.prepareAuth(auth))
+	return e.compat.PrepareRequest(req, e.prepareAuth(auth, newFreePiTurn()))
 }
 
 // HttpRequest injects Free Pi credentials into the request and executes it.
 func (e *FreePiExecutor) HttpRequest(ctx context.Context, auth *shinwayauth.Auth, req *http.Request) (*http.Response, error) {
 	e.ensureVersion(ctx, auth)
-	return e.compat.HttpRequest(ctx, e.prepareAuth(auth), req)
+	return e.compat.HttpRequest(ctx, e.prepareAuth(auth, newFreePiTurn()), req)
 }
 
 // CountTokens returns the token count for the given request.
 func (e *FreePiExecutor) CountTokens(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
 	e.ensureVersion(ctx, auth)
-	return e.compat.CountTokens(ctx, e.prepareAuth(auth), req, opts)
+	return e.compat.CountTokens(ctx, e.prepareAuth(auth, newFreePiTurn()), req, opts)
 }
 
 // Refresh is a no-op for the Free Pi OAuth provider (no refresh token is issued).

@@ -37,6 +37,17 @@ func TestCompareVersions(t *testing.T) {
 	}
 }
 
+func TestObserveVersionPayloadCostExperiment(t *testing.T) {
+	ObserveVersionPayload([]byte(`{"min":"0.6.45","latest":"0.6.50","cost_experiment":{"arm":"efficiency"}}`))
+	if got := ClientCostExperiment(); got != "efficiency" {
+		t.Fatalf("cost experiment = %q, want efficiency", got)
+	}
+	ObserveVersionPayload([]byte(`{"min":"0.6.45","latest":"0.6.50"}`))
+	if got := ClientCostExperiment(); got != "" {
+		t.Fatalf("cost experiment = %q, want empty when absent", got)
+	}
+}
+
 func TestObserveVersionPayloadOnlyMovesUp(t *testing.T) {
 	versionMu.Lock()
 	versionValue = "0.6.19"

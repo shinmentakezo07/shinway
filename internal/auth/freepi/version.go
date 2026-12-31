@@ -27,8 +27,8 @@ import (
 
 const (
 	// FallbackClientVersion is used until /client-version answers.
-	// Upstream currently publishes min=0.6.28 latest=0.6.45.
-	FallbackClientVersion = "0.6.45"
+	// Upstream currently publishes min=0.6.45 latest=0.6.50.
+	FallbackClientVersion = "0.6.50"
 	// VersionCheckTTL bounds how often /client-version is re-read.
 	VersionCheckTTL = 10 * time.Minute
 	// versionFetchTimeout bounds a single /client-version fetch.
@@ -41,10 +41,19 @@ var (
 	versionChecked  time.Time
 	versionMin      string
 	versionLatest   string
+	versionCostArm  string
 	statsIDToID     map[string]string
 	minimumInBodyRE = regexp.MustCompile(`minimum\s*\((\d+\.\d+\.\d+)\)`)
 	minimumJSONRE   = regexp.MustCompile(`"min"\s*:\s*"(\d+\.\d+\.\d+)"`)
 )
+
+// ClientCostExperiment returns the /client-version cost_experiment arm the CLI
+// would send as x-freepi-cost-exp, or "" when no experiment is active.
+func ClientCostExperiment() string {
+	versionMu.Lock()
+	defer versionMu.Unlock()
+	return versionCostArm
+}
 
 // ClientVersion returns the value to send as x-client-version. It never blocks.
 func ClientVersion() string {
@@ -119,8 +128,11 @@ func ObserveVersionPayload(data []byte) string {
 		return ClientVersion()
 	}
 	var detail struct {
-		Min    string `json:"min"`
-		Latest string `json:"latest"`
+		Min            string `json:"min"`
+		Latest         string `json:"latest"`
+		CostExperiment *struct {
+			Arm string `json:"arm"`
+		} `json:"cost_experiment"`
 		Models []struct {
 			ID      string `json:"id"`
 			StatsID string `json:"stats_id"`
@@ -132,6 +144,11 @@ func ObserveVersionPayload(data []byte) string {
 	versionMu.Lock()
 	defer versionMu.Unlock()
 	versionChecked = time.Now()
+	if detail.CostExperiment != nil {
+		versionCostArm = strings.TrimSpace(detail.CostExperiment.Arm)
+	} else {
+		versionCostArm = ""
+	}
 	if _, ok := parseVersion(detail.Min); ok {
 		versionMin = detail.Min
 	}
