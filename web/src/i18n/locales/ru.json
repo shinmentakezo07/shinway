@@ -1499,6 +1499,8 @@
       "keys_count_badge": "Ключей: {{count}}",
       "no_keys_desc": "Добавьте API-ключ OpenCode Zen и выберите модели, которые он будет обслуживать.",
       "free_count_badge": "{{count}} бесплатных",
+      "warp_egress_badge": "через WARP",
+      "warp_egress_off_badge": "без WARP",
       "show_key": "Показать ключ",
       "hide_key": "Скрыть ключ",
       "get_key": "Получить API-ключ на opencode.ai/auth",

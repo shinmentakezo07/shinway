@@ -205,6 +205,7 @@ export function OpenCodePage() {
           models: key.models,
           ...(key.prefix ? { prefix: key.prefix } : {}),
           ...(key.weight !== undefined ? { weight: key.weight } : {}),
+          ...(key.proxy_url ? { 'proxy-url': key.proxy_url } : {}),
         }));
         keys.push({
           'api-key': apiKey,
@@ -583,13 +584,25 @@ export function OpenCodePage() {
                               ? t('opencode_page.anonymous_badge')
                               : key.api_key_masked || maskOpenCodeKey(key.api_key)}
                           </span>
-                          {key.free_models.length > 0 && (
-                            <span className={styles.freeCountBadge}>
-                              {t('opencode_page.free_count_badge', {
-                                count: key.free_models.length,
-                              })}
+                         {key.free_models.length > 0 && (
+                           <span className={styles.freeCountBadge}>
+                             {t('opencode_page.free_count_badge', {
+                               count: key.free_models.length,
+                             })}
+                           </span>
+                         )}
+                          {key.warp_egress ? (
+                            <span className={styles.warpBadge}>
+                              {t('opencode_page.warp_egress_badge')}
                             </span>
-                          )}
+                          ) :
+                            key.free_models.length > 0 && (
+                              <span
+                                className={styles.warpBadge + ' ' + styles.warpBadgeOff}
+                              >
+                                {t('opencode_page.warp_egress_off_badge')}
+                              </span>
+                            )}
                         </div>
                         <div className={styles.keyBase}>
                           <IconNetwork size={12} /> {key.base_url}

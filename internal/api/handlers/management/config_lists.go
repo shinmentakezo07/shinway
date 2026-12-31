@@ -1782,6 +1782,7 @@ func (h *Handler) PutZenKeys(c *gin.Context) {
 	defer h.mu.Unlock()
 	h.cfg.ZenKey = filtered
 	h.cfg.SanitizeZenKeys()
+	h.ensureZenWarpEgressLocked()
 	h.persistLocked(c)
 }
 func (h *Handler) PatchZenKey(c *gin.Context) {
@@ -1874,6 +1875,7 @@ func (h *Handler) PatchZenKey(c *gin.Context) {
 	normalizeCodexKey(&entry)
 	h.cfg.ZenKey[targetIndex] = entry
 	h.cfg.SanitizeZenKeys()
+	h.ensureZenWarpEgressLocked()
 	h.persistLocked(c)
 }
 

@@ -1547,6 +1547,8 @@
       "keys_count_badge": "{{count}} 個 Key",
       "no_keys_desc": "新增 OpenCode Zen API Key，然後選擇要提供的模型。",
       "free_count_badge": "{{count}} 個免費",
+      "warp_egress_badge": "WARP 出口",
+      "warp_egress_off_badge": "無 WARP",
       "show_key": "顯示 Key",
       "hide_key": "隱藏 Key",
       "get_key": "在 opencode.ai/auth 取得 API Key",

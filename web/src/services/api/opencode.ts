@@ -38,6 +38,9 @@ export interface OpenCodeKeyStatus {
   free_models: string[];
   model_count: number;
   auth_index?: string;
+  proxy_url?: string;
+  effective_proxy_url?: string;
+  warp_egress?: boolean;
 }
 
 export interface OpenCodeCatalogModel {

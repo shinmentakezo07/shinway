@@ -1521,6 +1521,8 @@
       "keys_count_badge": "{{count}} keys",
       "no_keys_desc": "Add an OpenCode Zen API key, then pick the models it should serve.",
       "free_count_badge": "{{count}} free",
+      "warp_egress_badge": "WARP egress",
+      "warp_egress_off_badge": "no WARP",
       "show_key": "Show key",
       "hide_key": "Hide key",
       "get_key": "Get an API key from opencode.ai/auth",

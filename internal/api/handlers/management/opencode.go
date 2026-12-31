@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
+	"github.com/shinmentakezo07/shinway/v7/sdk/proxyutil"
 )
 
 const openCodeCatalogTTL = 10 * time.Minute
@@ -44,17 +45,20 @@ var openCodeCatalogCache = struct {
 }{entries: map[string]openCodeCatalogCacheEntry{}}
 
 type openCodeKeyStatus struct {
-	Index      int               `json:"index"`
-	APIKey     string            `json:"api_key"`
-	Name       string            `json:"name,omitempty"`
-	MaskedKey  string            `json:"api_key_masked"`
-	Anonymous  bool              `json:"anonymous"`
-	BaseURL    string            `json:"base_url"`
-	Prefix     string            `json:"prefix,omitempty"`
-	Weight     *int              `json:"weight,omitempty"`
-	Models     []config.ZenModel `json:"models"`
-	FreeModels []string          `json:"free_models"`
-	ModelCount int               `json:"model_count"`
+	Index             int               `json:"index"`
+	APIKey            string            `json:"api_key"`
+	Name              string            `json:"name,omitempty"`
+	MaskedKey         string            `json:"api_key_masked"`
+	Anonymous         bool              `json:"anonymous"`
+	BaseURL           string            `json:"base_url"`
+	Prefix            string            `json:"prefix,omitempty"`
+	Weight            *int              `json:"weight,omitempty"`
+	Models            []config.ZenModel `json:"models"`
+	FreeModels        []string          `json:"free_models"`
+	ModelCount        int               `json:"model_count"`
+	ProxyURL          string            `json:"proxy_url,omitempty"`
+	EffectiveProxyURL string            `json:"effective_proxy_url,omitempty"`
+	WarpEgress        bool              `json:"warp_egress"`
 }
 
 type openCodeStatusResponse struct {
@@ -87,6 +91,35 @@ func openCodeModelIsFree(model config.ZenModel) bool {
 		}
 	}
 	return false
+}
+
+// zenKeysHaveFreeModels reports whether any configured Zen key exposes at
+// least one free model.
+func zenKeysHaveFreeModels(entries []config.ZenKey) bool {
+	for i := range entries {
+		for _, model := range entries[i].Models {
+			if openCodeModelIsFree(model) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ensureZenWarpEgressLocked enables the global WARP proxy when Zen keys
+// with free models are saved while no proxy is configured. Keys with an
+// empty per-key proxy-url inherit the global setting at request time, so
+// requests from newly added keys egress through WARP exactly like existing
+// keys. An explicitly configured proxy (including "direct") is never
+// overridden. Callers must hold h.mu.
+func (h *Handler) ensureZenWarpEgressLocked() {
+	if h.cfg == nil || strings.TrimSpace(h.cfg.ProxyURL) != "" {
+		return
+	}
+	if !zenKeysHaveFreeModels(h.cfg.ZenKey) {
+		return
+	}
+	h.cfg.ProxyURL = "warp://127.0.0.1:1080"
 }
 
 func (h *Handler) openCodeKeyStatuses() ([]openCodeKeyStatus, int, int) {
@@ -126,7 +159,14 @@ func (h *Handler) openCodeKeyStatuses() ([]openCodeKeyStatus, int, int) {
 			Models:     models,
 			FreeModels: freeNames,
 			ModelCount: len(models),
+			ProxyURL:   strings.TrimSpace(entry.ProxyURL),
 		})
+		effective := strings.TrimSpace(entry.ProxyURL)
+		if effective == "" {
+			effective = strings.TrimSpace(h.cfg.ProxyURL)
+		}
+		keys[len(keys)-1].EffectiveProxyURL = effective
+		keys[len(keys)-1].WarpEgress = proxyutil.IsWarp(effective)
 		totalModels += len(models)
 		freeModels += len(freeNames)
 	}
