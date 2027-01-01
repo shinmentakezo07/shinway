@@ -127,6 +127,8 @@ func (h *BaseAPIHandler) streamWithPluginExecutor(ctx context.Context, entryProt
 		defer close(errChan)
 		chunkIndex := 0
 		var historyChunks [][]byte
+		sseValidator := &sseDataJSONValidator{}
+		var sseHeldPayload []byte
 		for {
 			chunk, ok, canceled := nextStreamChunk(ctx, nil, nil, chunks)
 			if canceled {
@@ -138,6 +140,22 @@ func (h *BaseAPIHandler) streamWithPluginExecutor(ctx context.Context, entryProt
 				return
 			}
 			if !ok {
+				if responseProtocol == "openai-response" {
+					if errValidate := sseValidator.Flush(); errValidate != nil {
+						completionOutcome = pluginapi.RequestCompletionFailed
+						completionStatus = http.StatusBadGateway
+						completionErr = errValidate
+						select {
+						case errChan <- &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errValidate}:
+						case <-done:
+							completionOutcome = pluginapi.RequestCompletionCanceled
+							completionStatus = 0
+							if ctx != nil {
+								completionErr = ctx.Err()
+							}
+						}
+					}
+				}
 				return
 			}
 			if chunk.Err != nil {
@@ -187,7 +205,7 @@ func (h *BaseAPIHandler) streamWithPluginExecutor(ctx context.Context, entryProt
 				chunkIndex++
 			}
 			if responseProtocol == "openai-response" {
-				if errValidate := validateSSEDataJSON(payload); errValidate != nil {
+				if errValidate := sseValidator.Validate(payload); errValidate != nil {
 					completionOutcome = pluginapi.RequestCompletionFailed
 					completionStatus = http.StatusBadGateway
 					completionErr = errValidate
@@ -201,6 +219,14 @@ func (h *BaseAPIHandler) streamWithPluginExecutor(ctx context.Context, entryProt
 						}
 					}
 					return
+				}
+				if sseValidator.PendingDataIncomplete() {
+					sseHeldPayload = append(sseHeldPayload, payload...)
+					continue
+				}
+				if len(sseHeldPayload) > 0 {
+					payload = append(sseHeldPayload, payload...)
+					sseHeldPayload = nil
 				}
 			}
 			select {
@@ -349,6 +375,8 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		streamHeaderInitialized = true
 	}
 
+	sseValidator := &sseDataJSONValidator{}
+	var sseHeldPayload []byte
 	transformStreamPayload := func(payload []byte, chunkIndex *int, historyChunks [][]byte) ([]byte, bool, *interfaces.ErrorMessage) {
 		applyStreamHeaderInit()
 		payload = cloneBytes(payload)
@@ -380,8 +408,16 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 			(*chunkIndex)++
 		}
 		if responseProtocol == "openai-response" {
-			if errValidate := validateSSEDataJSON(payload); errValidate != nil {
+			if errValidate := sseValidator.Validate(payload); errValidate != nil {
 				return nil, false, &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errValidate}
+			}
+			if sseValidator.PendingDataIncomplete() {
+				sseHeldPayload = append(sseHeldPayload, payload...)
+				return nil, false, nil
+			}
+			if len(sseHeldPayload) > 0 {
+				payload = append(sseHeldPayload, payload...)
+				sseHeldPayload = nil
 			}
 		}
 		return payload, true, nil
@@ -409,6 +445,14 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 			if !ok {
 				streamClosedBeforeRead = true
 				applyStreamHeaderInit()
+				if responseProtocol == "openai-response" {
+					if errValidate := sseValidator.Flush(); errValidate != nil {
+						bootstrapErr = &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errValidate}
+					} else if len(sseHeldPayload) > 0 {
+						bootstrapPayload = sseHeldPayload
+						sseHeldPayload = nil
+					}
+				}
 				return
 			}
 			if chunk.Err != nil {
@@ -481,6 +525,8 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 		bootstrapPayload = nil
 		bootstrapChunkIndex = 0
 		bootstrapHistoryChunks = nil
+		sseValidator = &sseDataJSONValidator{}
+		sseHeldPayload = nil
 		chunks = retryResult.Chunks
 		if chunks == nil {
 			closed := make(chan coreexecutor.StreamChunk)
@@ -581,6 +627,29 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 				return
 			}
 			if !ok {
+				if responseProtocol == "openai-response" {
+					if errValidate := sseValidator.Flush(); errValidate != nil {
+						errMsg := &interfaces.ErrorMessage{StatusCode: http.StatusBadGateway, Error: errValidate}
+						completionOutcome = pluginapi.RequestCompletionFailed
+						completionStatus = errMsg.StatusCode
+						completionErr = errValidate
+						if !sendErr(errMsg) && ctx != nil && ctx.Err() != nil {
+							completionOutcome = pluginapi.RequestCompletionCanceled
+							completionStatus = 0
+							completionErr = ctx.Err()
+						}
+						return
+					}
+				}
+				if len(sseHeldPayload) > 0 {
+					held := sseHeldPayload
+					sseHeldPayload = nil
+					if !sendData(held) && ctx != nil && ctx.Err() != nil {
+						completionOutcome = pluginapi.RequestCompletionCanceled
+						completionStatus = 0
+						completionErr = ctx.Err()
+					}
+				}
 				return
 			}
 			if chunk.Err != nil {
@@ -630,30 +699,140 @@ func (h *BaseAPIHandler) executeStreamWithAuthManagerFormats(ctx context.Context
 }
 
 func validateSSEDataJSON(chunk []byte) error {
-	for _, line := range bytes.Split(chunk, []byte("\n")) {
-		line = bytes.TrimSpace(line)
-		if len(line) == 0 {
-			continue
+	validator := &sseDataJSONValidator{}
+	if err := validator.Validate(chunk); err != nil {
+		return err
+	}
+	return validator.Flush()
+}
+
+// sseDataJSONValidator validates openai-response SSE data payloads across chunk
+// boundaries. Consecutive data: lines belong to one event and are joined with
+// "\n" until a blank line terminates the event; incomplete trailing lines stay
+// pending until the next chunk or Flush.
+type sseDataJSONValidator struct {
+	pending   []byte // trailing line without its terminator
+	eventData []byte // joined data: payloads of the current event
+	hasData   bool
+}
+
+func (v *sseDataJSONValidator) Validate(chunk []byte) error {
+	if v == nil {
+		return nil
+	}
+	if len(v.pending) == 0 {
+		return v.consume(chunk)
+	}
+	combined := make([]byte, 0, len(v.pending)+len(chunk))
+	combined = append(combined, v.pending...)
+	combined = append(combined, chunk...)
+	v.pending = nil
+	return v.consume(combined)
+}
+
+func (v *sseDataJSONValidator) consume(data []byte) error {
+	for {
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			break
 		}
-		if !bytes.HasPrefix(line, []byte("data:")) {
-			continue
+		line := data[:idx]
+		data = data[idx+1:]
+		if err := v.consumeLine(line); err != nil {
+			return err
 		}
-		data := bytes.TrimSpace(line[5:])
-		if len(data) == 0 {
-			continue
-		}
-		if bytes.Equal(data, []byte("[DONE]")) {
-			continue
-		}
-		if json.Valid(data) {
-			continue
-		}
-		const max = 512
-		preview := data
-		if len(preview) > max {
-			preview = preview[:max]
-		}
-		return fmt.Errorf("invalid SSE data JSON (len=%d): %q", len(data), preview)
+	}
+	if len(data) > 0 {
+		v.pending = append(v.pending[:0], data...)
+	} else {
+		v.pending = v.pending[:0]
 	}
 	return nil
+}
+
+func (v *sseDataJSONValidator) consumeLine(line []byte) error {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
+		return v.finishEvent()
+	}
+	if !bytes.HasPrefix(line, []byte("data:")) {
+		return nil
+	}
+	payload := bytes.TrimSpace(line[len("data:"):])
+	if v.hasData {
+		v.eventData = append(v.eventData, '\n')
+	}
+	v.eventData = append(v.eventData, payload...)
+	v.hasData = true
+	return nil
+}
+
+func (v *sseDataJSONValidator) finishEvent() error {
+	payload := v.eventData
+	hasData := v.hasData
+	v.eventData = v.eventData[:0]
+	v.hasData = false
+	if !hasData {
+		return nil
+	}
+	return validateSSEDataPayload(payload)
+}
+
+// PendingDataIncomplete reports whether the buffered trailing line is a data
+// line whose JSON is not yet complete (possibly split across chunks).
+func (v *sseDataJSONValidator) PendingDataIncomplete() bool {
+	if v == nil || (!v.hasData && len(v.pending) == 0) {
+		return false
+	}
+	candidate := v.eventData
+	if len(v.pending) > 0 {
+		line := bytes.TrimSpace(v.pending)
+		if !bytes.HasPrefix(line, []byte("data:")) {
+			return v.hasData && !eventDataValid(candidate)
+		}
+		payload := bytes.TrimSpace(line[len("data:"):])
+		if len(payload) > 0 && !bytes.Equal(payload, []byte("[DONE]")) {
+			if len(candidate) > 0 {
+				candidate = append(bytes.Clone(candidate), '\n')
+			}
+			candidate = append(candidate, payload...)
+		}
+	}
+	return !eventDataValid(candidate)
+}
+
+func eventDataValid(data []byte) bool {
+	data = bytes.TrimSpace(data)
+	return len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) || json.Valid(data)
+}
+
+func (v *sseDataJSONValidator) Flush() error {
+	if v == nil {
+		return nil
+	}
+	if len(v.pending) > 0 {
+		line := v.pending
+		v.pending = nil
+		if err := v.consumeLine(line); err != nil {
+			return err
+		}
+	}
+	if err := v.finishEvent(); err != nil {
+		return err
+	}
+	v.eventData = nil
+	return nil
+}
+
+func validateSSEDataPayload(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("[DONE]")) || json.Valid(data) {
+		return nil
+	}
+	const max = 512
+	preview := data
+	if len(preview) > max {
+		preview = preview[:max]
+	}
+	return fmt.Errorf("invalid SSE data JSON (len=%d): %q", len(data), preview)
 }

@@ -147,7 +147,7 @@ func (a *sseFrameAccumulator) AddChunk(chunk []byte) [][]byte {
 		if frameLen == 0 {
 			break
 		}
-		frames = append(frames, a.pending[:frameLen])
+		frames = append(frames, bytes.Clone(a.pending[:frameLen]))
 		copy(a.pending, a.pending[frameLen:])
 		a.pending = a.pending[:len(a.pending)-frameLen]
 	}
@@ -159,7 +159,7 @@ func (a *sseFrameAccumulator) AddChunk(chunk []byte) [][]byte {
 	if len(a.pending) == 0 || !responsesSSECanEmitWithoutDelimiter(a.pending) {
 		return frames
 	}
-	frames = append(frames, a.pending)
+	frames = append(frames, bytes.Clone(a.pending))
 	a.pending = a.pending[:0]
 	return frames
 }
@@ -175,7 +175,7 @@ func (a *sseFrameAccumulator) Flush() [][]byte {
 		if frameLen == 0 {
 			break
 		}
-		frames = append(frames, a.pending[:frameLen])
+		frames = append(frames, bytes.Clone(a.pending[:frameLen]))
 		copy(a.pending, a.pending[frameLen:])
 		a.pending = a.pending[:len(a.pending)-frameLen]
 	}
@@ -185,7 +185,7 @@ func (a *sseFrameAccumulator) Flush() [][]byte {
 		return frames
 	}
 	if responsesSSECanEmitWithoutDelimiter(a.pending) {
-		frames = append(frames, a.pending)
+		frames = append(frames, bytes.Clone(a.pending))
 	}
 	a.pending = nil
 	return frames
