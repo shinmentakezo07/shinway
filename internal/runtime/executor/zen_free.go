@@ -769,6 +769,26 @@ func zenCollapseSSE(sse []byte) ([]byte, error) {
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
 		}
+		if errNode, ok := chunk["error"]; ok && errNode != nil {
+			msg := ""
+			switch value := errNode.(type) {
+			case map[string]any:
+				if text, ok := value["message"].(string); ok {
+					msg = strings.TrimSpace(text)
+				}
+			case string:
+				msg = strings.TrimSpace(value)
+			}
+			if msg == "" {
+				if encoded, errMarshal := json.Marshal(errNode); errMarshal == nil {
+					msg = string(encoded)
+				}
+			}
+			if msg == "" {
+				msg = string(data)
+			}
+			return nil, statusErr{code: http.StatusBadGateway, msg: msg}
+		}
 		saw = true
 		if value, ok := chunk["id"].(string); ok && value != "" {
 			id = value

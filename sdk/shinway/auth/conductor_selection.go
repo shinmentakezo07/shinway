@@ -127,9 +127,8 @@ func (m *Manager) RefreshSchedulerEntry(authID string) {
 		m.mu.RUnlock()
 		return
 	}
-	snapshot := auth.Clone()
+	m.syncSchedulerAuthLocked(auth)
 	m.mu.RUnlock()
-	m.scheduler.upsertAuth(snapshot)
 }
 
 // RefreshSchedulerAll rebuilds scheduler entries for every known auth.
@@ -219,11 +218,10 @@ func (m *Manager) ReconcileRegistryModelStates(ctx context.Context, authID strin
 			snapshot = auth.Clone()
 		}
 	}
-	m.mu.Unlock()
-
-	if m.scheduler != nil && snapshot != nil {
-		m.scheduler.upsertAuth(snapshot)
+	if snapshot != nil {
+		m.syncSchedulerAuthLocked(snapshot)
 	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) SetSelector(selector Selector) {
@@ -929,7 +927,10 @@ func (m *Manager) useSchedulerFastPath() bool {
 	if m == nil || m.scheduler == nil {
 		return false
 	}
-	return isBuiltInSelector(m.selector)
+	m.mu.RLock()
+	selector := m.selector
+	m.mu.RUnlock()
+	return isBuiltInSelector(selector)
 }
 
 func shouldRetrySchedulerPick(err error) bool {

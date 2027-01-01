@@ -109,6 +109,9 @@ func (h *Host) interceptRequest(ctx context.Context, req pluginapi.RequestInterc
 		if resp, ok := h.callRequestInterceptor(ctx, record, method, func(callCtx context.Context, callReq pluginapi.RequestInterceptRequest) (pluginapi.RequestInterceptResponse, error) {
 			return invoke(interceptor, callCtx, callReq)
 		}, nextReq); ok {
+			if len(resp.ClearHeaders) > 0 {
+				current.ClearHeaders = append(current.ClearHeaders, resp.ClearHeaders...)
+			}
 			current.Headers = mergeHeaders(current.Headers, resp.Headers, resp.ClearHeaders)
 			if len(resp.Body) > 0 {
 				current.Body = bytes.Clone(resp.Body)

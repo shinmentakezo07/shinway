@@ -312,6 +312,23 @@ func (h *Handler) Middleware() gin.HandlerFunc {
 	}
 }
 
+// RemoteIPBanMessage reports whether clientIP is currently locked out after
+// repeated management authentication failures. It never records an attempt, so
+// callers that only want to report the ban state cannot ban the client.
+func (h *Handler) RemoteIPBanMessage(clientIP string) (string, bool) {
+	if h == nil || clientIP == "" {
+		return "", false
+	}
+	now := time.Now()
+	h.attemptsMu.Lock()
+	defer h.attemptsMu.Unlock()
+	ai := h.failedAttempts[clientIP]
+	if ai == nil || ai.blockedUntil.IsZero() || !now.Before(ai.blockedUntil) {
+		return "", false
+	}
+	return fmt.Sprintf("IP banned due to too many failed attempts. Try again in %s", ai.blockedUntil.Sub(now).Round(time.Second)), true
+}
+
 // AuthenticateManagementKey verifies the provided management key for the given client.
 // It mirrors the behaviour of Middleware() so non-HTTP callers can reuse the same logic.
 func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, provided string) (bool, int, string) {
@@ -322,7 +339,11 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 		return false, http.StatusForbidden, "remote management disabled"
 	}
 
+	// Snapshot the mutable handler state: SetConfig/PutConfigYAML swap it under h.mu.
+	h.mu.Lock()
 	cfg := h.cfg
+	localPassword := h.localPassword
+	h.mu.Unlock()
 	var (
 		allowRemote bool
 		secretHash  string
@@ -380,7 +401,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 		h.attemptsMu.Unlock()
 	}
 
-	if secretHash == "" && envSecret == "" && strings.TrimSpace(h.localPassword) == "" {
+	if secretHash == "" && envSecret == "" && strings.TrimSpace(localPassword) == "" {
 		return false, http.StatusForbidden, "remote management key not set"
 	}
 
@@ -390,7 +411,7 @@ func (h *Handler) AuthenticateManagementKey(clientIP string, localClient bool, p
 	}
 
 	if localClient {
-		if lp := h.localPassword; lp != "" {
+		if lp := localPassword; lp != "" {
 			if subtle.ConstantTimeCompare([]byte(provided), []byte(lp)) == 1 {
 				reset()
 				return true, 0, ""

@@ -10,6 +10,7 @@ import (
 
 	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
 	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
+	"github.com/shinmentakezo07/shinway/v7/internal/util"
 	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
 	sdktranslator "github.com/shinmentakezo07/shinway/v7/sdk/translator"
@@ -69,6 +70,12 @@ func (e *ZenExecutor) prepareZenFreeRequest(ctx context.Context, auth *shinwayau
 	identity := zenIdentityFromContext(ctx)
 	session, child, project := zenFreeIdentity(identity, shaped)
 	zenApplyV2Headers(httpReq, session, child, project)
+	e.inner.applyHeaderDefaults(httpReq)
+	var attrs map[string]string
+	if auth != nil {
+		attrs = auth.Attributes
+	}
+	util.ApplyCustomHeadersFromAttrs(httpReq, attrs)
 	return shaped, shape, endpoint, httpReq, nil
 }
 
@@ -229,10 +236,13 @@ func (e *ZenExecutor) executeZenFreeStream(ctx context.Context, auth *shinwayaut
 				continue
 			}
 			payload := bytes.TrimSpace(trimmed[len("data:"):])
-			if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
+			if len(payload) == 0 {
 				continue
 			}
 			sawDataPayload = true
+			if bytes.Equal(payload, []byte("[DONE]")) {
+				continue
+			}
 			restored := shape.rewriteStreamChunk(payload)
 			restoredLine := append([]byte("data: "), restored...)
 			streamUsage.ObserveOpenAIStream(restoredLine)

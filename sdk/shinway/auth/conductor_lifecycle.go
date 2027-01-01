@@ -85,14 +85,17 @@ func (m *Manager) Register(ctx context.Context, auth *Auth) (*Auth, error) {
 	m.mu.Lock()
 	previous, hadPrevious := m.auths[auth.ID]
 	m.auths[auth.ID] = authClone
+	m.syncSchedulerAuthLocked(authClone)
 	m.mu.Unlock()
 
 	if err := m.persist(ctx, authClone); err != nil {
 		m.mu.Lock()
 		if hadPrevious {
 			m.auths[auth.ID] = previous
+			m.syncSchedulerAuthLocked(previous)
 		} else {
 			delete(m.auths, auth.ID)
+			m.syncSchedulerRemoveLocked(auth.ID)
 		}
 		m.mu.Unlock()
 		return nil, fmt.Errorf("register auth: persist: %w", err)
@@ -100,9 +103,6 @@ func (m *Manager) Register(ctx context.Context, auth *Auth) (*Auth, error) {
 
 	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
 		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
-	}
-	if m.scheduler != nil {
-		m.scheduler.upsertAuth(authClone)
 	}
 	m.queueRefreshReschedule(auth.ID)
 	m.hook.OnAuthRegistered(ctx, authClone.Clone())
@@ -146,20 +146,19 @@ func (m *Manager) Update(ctx context.Context, auth *Auth) (*Auth, error) {
 	auth.EnsureIndex()
 	authClone := auth.Clone()
 	m.auths[auth.ID] = authClone
+	m.syncSchedulerAuthLocked(authClone)
 	m.mu.Unlock()
 
 	if err := m.persist(ctx, authClone); err != nil {
 		m.mu.Lock()
 		m.auths[auth.ID] = existing
+		m.syncSchedulerAuthLocked(existing)
 		m.mu.Unlock()
 		return nil, fmt.Errorf("update auth: persist: %w", err)
 	}
 
 	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
 		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
-	}
-	if m.scheduler != nil {
-		m.scheduler.upsertAuth(authClone)
 	}
 	m.queueRefreshReschedule(auth.ID)
 	m.hook.OnAuthUpdated(ctx, authClone.Clone())
@@ -189,8 +188,14 @@ func (m *Manager) Remove(ctx context.Context, id string) {
 	}
 	provider := strings.TrimSpace(existing.Provider)
 	delete(m.auths, id)
+	m.syncSchedulerRemoveLocked(id)
 	if m.modelPoolOffsets != nil {
-		delete(m.modelPoolOffsets, id)
+		prefix := strings.ToLower(strings.TrimSpace(id)) + "|"
+		for key := range m.modelPoolOffsets {
+			if strings.HasPrefix(key, prefix) {
+				delete(m.modelPoolOffsets, key)
+			}
+		}
 	}
 	for sessionID, sessionAuths := range m.homeRuntimeAuths {
 		if sessionAuths == nil {
@@ -205,9 +210,6 @@ func (m *Manager) Remove(ctx context.Context, id string) {
 
 	if !shouldDeferAPIKeyModelAliasRebuild(ctx) {
 		m.rebuildAPIKeyModelAliasFromRuntimeConfig()
-	}
-	if m.scheduler != nil {
-		m.scheduler.removeAuth(id)
 	}
 	m.queueRefreshUnschedule(id)
 	m.invalidateSessionAffinity(id)
@@ -226,9 +228,31 @@ func (m *Manager) invalidateSessionAffinity(authID string) {
 	if m == nil || authID == "" {
 		return
 	}
-	if invalidator, ok := m.selector.(interface{ InvalidateAuth(string) }); ok && invalidator != nil {
+	m.mu.RLock()
+	selector := m.selector
+	m.mu.RUnlock()
+	if invalidator, ok := selector.(interface{ InvalidateAuth(string) }); ok && invalidator != nil {
 		invalidator.InvalidateAuth(authID)
 	}
+}
+
+// syncSchedulerAuthLocked mirrors an auth snapshot into the scheduler while the
+// caller holds m.mu, keeping scheduler state ordered with m.auths and giving the
+// scheduler its own copy so MarkResult mutations cannot race scheduler reads.
+func (m *Manager) syncSchedulerAuthLocked(auth *Auth) {
+	if m == nil || m.scheduler == nil || auth == nil {
+		return
+	}
+	m.scheduler.upsertAuth(auth.Clone())
+}
+
+// syncSchedulerRemoveLocked removes an auth from the scheduler while the caller
+// holds m.mu.
+func (m *Manager) syncSchedulerRemoveLocked(id string) {
+	if m == nil || m.scheduler == nil || strings.TrimSpace(id) == "" {
+		return
+	}
+	m.scheduler.removeAuth(id)
 }
 
 // Load resets manager state from the backing store.

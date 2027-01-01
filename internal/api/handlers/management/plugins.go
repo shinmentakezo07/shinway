@@ -400,9 +400,12 @@ func (h *Handler) DeletePlugin(c *gin.Context) {
 	}
 
 	h.mu.Lock()
+	previous, existed := h.cfg.Plugins.Configs[id]
 	delete(h.cfg.Plugins.Configs, id)
 	if configured {
 		if errSave := config.SaveConfigPreserveComments(h.configFilePath, h.cfg); errSave != nil {
+			// The file still holds the entry, so keep memory in sync with it.
+			restorePluginConfigEntry(h.cfg, id, previous, existed)
 			h.mu.Unlock()
 			c.JSON(http.StatusInternalServerError, gin.H{
 				"error":        "config_save_failed",

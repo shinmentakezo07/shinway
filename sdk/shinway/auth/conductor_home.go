@@ -1053,6 +1053,11 @@ func (m *Manager) tryAntigravityCreditsExecute(ctx context.Context, req shinwaye
 			resultModel := m.stateModelForExecution(c.auth, routeModel, upstreamModel, pooled)
 			execReq := req
 			execReq.Model = upstreamModel
+			var errIntercept error
+			execReq, creditsOpts, errIntercept = applyRequestAfterAuthInterceptor(creditsCtx, c.executor, c.provider, execReq, creditsOpts, requestedModelAliasFromOptions(creditsOpts, routeModel))
+			if errIntercept != nil {
+				return shinwayexecutor.Response{}, false, errIntercept
+			}
 			execReq = attachResolvedAPIKeyModelInfo(routing, execReq, c.auth, routeModel, upstreamModel)
 			resp, errExec := c.executor.Execute(creditsCtx, c.auth, execReq, creditsOpts)
 			result := Result{AuthID: c.auth.ID, Provider: c.provider, Model: resultModel, Success: errExec == nil}

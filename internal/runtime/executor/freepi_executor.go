@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	freepiauth "github.com/shinmentakezo07/shinway/v7/internal/auth/freepi"
 	"github.com/shinmentakezo07/shinway/v7/internal/config"
 	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
+	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
 	shinwayauth "github.com/shinmentakezo07/shinway/v7/sdk/shinway/auth"
 	shinwayexecutor "github.com/shinmentakezo07/shinway/v7/sdk/shinway/executor"
+	"github.com/shinmentakezo07/shinway/v7/sdk/shinway/usage"
 	log "github.com/sirupsen/logrus"
 	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
@@ -126,11 +129,10 @@ func freePiAuthID(auth *shinwayauth.Auth) string {
 	return auth.ID
 }
 
-// freePiSessionID returns the long-lived CLI-style session id for an account.
-// The official CLI reuses one x-session-id for its whole session (and persists
-// it), so reusing a deterministic UUID per credential avoids piling up the
-// account's limited session slots. Retries that need a fresh session call
-// newFreePiTurnFor(..., true) instead.
+// freePiSessionID returns the deterministic CLI-style session id for an account.
+// Requests mint a fresh random session id so concurrent requests on one
+// credential do not collide on the upstream's one-in-flight-per-session rule;
+// the deterministic id remains available for callers that require reuse.
 func freePiSessionID(auth *shinwayauth.Auth) string {
 	if auth == nil || auth.ID == "" {
 		return uuid.NewString()
@@ -508,6 +510,32 @@ func freePiRefusalPeek(src <-chan shinwayexecutor.StreamChunk) (buffered []shinw
 	return buffered, false, true
 }
 
+// publishFreePiUsageAfterStream publishes the captured usage record once the
+// returned stream completes, so retries that were discarded contribute nothing.
+func publishFreePiUsageAfterStream(ctx context.Context, result *shinwayexecutor.StreamResult, capture *freePiUsageCapture) *shinwayexecutor.StreamResult {
+	if result == nil {
+		capture.publishLatest(ctx)
+		return nil
+	}
+	if result.Chunks == nil {
+		capture.publishLatest(ctx)
+		return result
+	}
+	out := make(chan shinwayexecutor.StreamChunk)
+	go func() {
+		defer close(out)
+		defer capture.publishLatest(ctx)
+		for chunk := range result.Chunks {
+			select {
+			case out <- chunk:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return &shinwayexecutor.StreamResult{Headers: result.Headers, Chunks: out}
+}
+
 // replayFreePiChunks rebuilds a StreamResult that yields buffered first,
 // then forwards everything from rest (nil rest closes after buffered).
 func replayFreePiChunks(headers http.Header, buffered []shinwayexecutor.StreamChunk, rest <-chan shinwayexecutor.StreamChunk) *shinwayexecutor.StreamResult {
@@ -567,18 +595,58 @@ func (e *FreePiExecutor) resetFreePiSessions(ctx context.Context, auth *shinwaya
 	return released
 }
 
+// freePiUsageCapture buffers the usage record published by the shared
+// OpenAI-compatible executor so one FreePi request emits one final record
+// instead of one per retry attempt.
+type freePiUsageCapture struct {
+	mu     sync.Mutex
+	record usage.Record
+	ok     bool
+}
+
+func (c *freePiUsageCapture) observe(record usage.Record) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.record = record
+	c.ok = true
+	c.mu.Unlock()
+}
+
+func (c *freePiUsageCapture) publishLatest(ctx context.Context) bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	record, ok := c.record, c.ok
+	c.mu.Unlock()
+	if !ok {
+		return false
+	}
+	usage.PublishRecord(ctx, record)
+	return true
+}
+
 // Execute performs a non-streaming chat completion request to Free Pi.
 func (e *FreePiExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, req shinwayexecutor.Request, opts shinwayexecutor.Options) (shinwayexecutor.Response, error) {
 	e.ensureVersion(ctx, auth)
 	sourceFormat := opts.SourceFormat.String()
 	var (
-		resp shinwayexecutor.Response
-		err  error
+		resp         shinwayexecutor.Response
+		err          error
+		finalCapture *freePiUsageCapture
 	)
+	defer func() {
+		finalCapture.publishLatest(ctx)
+	}()
 	for attempt := 1; attempt <= freePiMaxAttempts; attempt++ {
-		turn := newFreePiTurnFor(auth, attempt > 1)
+		capture := &freePiUsageCapture{}
+		finalCapture = capture
+		usageCtx := helps.WithUsageRecordHook(ctx, capture.observe)
+		turn := newFreePiTurnFor(auth, true)
 		e.prepareFreePiAd(ctx, auth, turn, req.Payload, sourceFormat)
-		resp, err = e.compat.Execute(ctx, e.prepareAuth(auth, turn), withFreshIdentity(req, sourceFormat), opts)
+		resp, err = e.compat.Execute(usageCtx, e.prepareAuth(auth, turn), withFreshIdentity(req, sourceFormat), opts)
 		if err == nil {
 			if isFreePiOwnerRefusalBody(resp.Payload) {
 				if attempt <= freePiRefusalRetries && ctx.Err() == nil {
@@ -611,13 +679,22 @@ func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 	e.ensureVersion(ctx, auth)
 	sourceFormat := opts.SourceFormat.String()
 	var (
-		result *shinwayexecutor.StreamResult
-		err    error
+		result       *shinwayexecutor.StreamResult
+		err          error
+		finalCapture *freePiUsageCapture
 	)
+	publishFinalFailure := func() {
+		if finalCapture != nil && !finalCapture.publishLatest(ctx) && err != nil {
+			helps.NewExecutorUsageReporter(ctx, e, thinking.ParseSuffix(req.Model).ModelName, auth).PublishFailure(ctx, err)
+		}
+	}
 	for attempt := 1; attempt <= freePiMaxAttempts; attempt++ {
-		turn := newFreePiTurnFor(auth, attempt > 1)
+		capture := &freePiUsageCapture{}
+		finalCapture = capture
+		usageCtx := helps.WithUsageRecordHook(ctx, capture.observe)
+		turn := newFreePiTurnFor(auth, true)
 		e.prepareFreePiAd(ctx, auth, turn, req.Payload, sourceFormat)
-		result, err = e.compat.ExecuteStream(ctx, e.prepareAuth(auth, turn), withFreshIdentity(req, sourceFormat), opts)
+		result, err = e.compat.ExecuteStream(usageCtx, e.prepareAuth(auth, turn), withFreshIdentity(req, sourceFormat), opts)
 		if err == nil {
 			buffered, refused, open := freePiRefusalPeek(result.Chunks)
 			if refused {
@@ -627,7 +704,9 @@ func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 					continue
 				}
 				log.Warnf("freepi: owner refusal in 200 stream (auth=%s, attempt=%d), rotating to another account", freePiAuthID(auth), attempt)
-				return nil, freePiRefusalError(auth)
+				err = freePiRefusalError(auth)
+				publishFinalFailure()
+				return nil, err
 			}
 			if earlyErr := freePiEarlyStreamError(buffered); earlyErr != nil && freePiCanRetry(ctx, attempt) {
 				drainFreePiChunks(result.Chunks)
@@ -638,7 +717,7 @@ func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 			if open {
 				rest = result.Chunks
 			}
-			return replayFreePiChunks(result.Headers, buffered, rest), nil
+			return publishFreePiUsageAfterStream(ctx, replayFreePiChunks(result.Headers, buffered, rest), capture), nil
 		}
 		if isFreePiOwnerRefusal(err) {
 			if attempt <= freePiRefusalRetries && ctx.Err() == nil {
@@ -646,13 +725,17 @@ func (e *FreePiExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 				continue
 			}
 			log.Warnf("freepi: owner refusal error (auth=%s, attempt=%d), rotating to another account", freePiAuthID(auth), attempt)
-			return nil, freePiRefusalError(auth)
+			err = freePiRefusalError(auth)
+			publishFinalFailure()
+			return nil, err
 		}
 		if !freePiCanRetry(ctx, attempt) {
+			publishFinalFailure()
 			return result, err
 		}
 		e.noteFreePiRetry(ctx, auth, attempt, err)
 	}
+	publishFinalFailure()
 	return result, err
 }
 

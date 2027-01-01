@@ -514,3 +514,54 @@ func TestRedisProtocol_AUTH_And_PopContracts(t *testing.T) {
 		t.Fatalf("unexpected RPOP errors response: %q", msg)
 	}
 }
+
+func TestRedisProtocol_UnauthenticatedCommandsDoNotBanClientIP(t *testing.T) {
+	const managementPassword = "test-management-password"
+
+	t.Setenv("MANAGEMENT_PASSWORD", managementPassword)
+	redisqueue.SetEnabled(false)
+	t.Cleanup(func() { redisqueue.SetEnabled(false) })
+
+	server := newTestServer(t)
+
+	addr, stop := startRedisMuxListener(t, server)
+	t.Cleanup(stop)
+
+	conn, errDial := net.DialTimeout("tcp", addr, time.Second)
+	if errDial != nil {
+		t.Fatalf("failed to dial redis listener: %v", errDial)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+
+	reader := bufio.NewReader(conn)
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	// Unauthenticated commands past the management failed-attempt limit must not
+	// count as management authentication failures, otherwise a plain PING loop
+	// locks this IP out of the management API for 30 minutes.
+	for range 8 {
+		if errWrite := writeTestRESPCommand(conn, "PING"); errWrite != nil {
+			t.Fatalf("failed to write PING: %v", errWrite)
+		}
+		msg, errRead := readTestRESPError(reader)
+		if errRead != nil {
+			t.Fatalf("failed to read PING response: %v", errRead)
+		}
+		if msg != "NOAUTH Authentication required." {
+			t.Fatalf("unexpected PING response: %q", msg)
+		}
+	}
+
+	if banMsg, banned := server.mgmt.RemoteIPBanMessage("127.0.0.1"); banned {
+		t.Fatalf("unauthenticated RESP commands banned the client IP: %s", banMsg)
+	}
+
+	if errWrite := writeTestRESPCommand(conn, "AUTH", managementPassword); errWrite != nil {
+		t.Fatalf("failed to write AUTH command: %v", errWrite)
+	}
+	if msg, errRead := readTestRESPSimpleString(reader); errRead != nil {
+		t.Fatalf("failed to read AUTH response: %v", errRead)
+	} else if msg != "OK" {
+		t.Fatalf("unexpected AUTH response: %q", msg)
+	}
+}

@@ -576,6 +576,9 @@ func (m *Manager) executeStreamMixedOnce(ctx context.Context, providers []string
 			}
 			if homeAttempts > maxHomeStreamDispatchAttempts || homeAuthRepeats > maxHomeStreamSameAuthAttempts {
 				selection.End("repeated_auth")
+				if lastErr != nil {
+					return nil, lastErr
+				}
 				return nil, repeatedHomeAuthError()
 			}
 		}

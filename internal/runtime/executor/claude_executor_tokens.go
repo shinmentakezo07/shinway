@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 
 	"github.com/shinmentakezo07/shinway/v7/internal/runtime/executor/helps"
 	"github.com/shinmentakezo07/shinway/v7/internal/thinking"
@@ -117,8 +116,9 @@ func (e *ClaudeExecutor) countTokensUpstream(ctx context.Context, auth *shinwaya
 		body = rebuildMidSystemMessagesToTopLevel(body)
 	}
 
-	if !strings.HasPrefix(baseModel, "claude-3-5-haiku") {
-		body = checkSystemInstructions(body)
+	body, errCloak := applyCloaking(ctx, e.cfg, auth, body, baseModel, apiKey)
+	if errCloak != nil {
+		return shinwayexecutor.Response{}, errCloak
 	}
 
 	// Keep count_tokens requests compatible with Anthropic cache-control constraints too.

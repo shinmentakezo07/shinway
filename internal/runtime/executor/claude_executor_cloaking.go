@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -331,10 +332,14 @@ IMPORTANT: this context may or may not be relevant to your tasks. You should not
 	content := gjson.GetBytes(payload, contentPath)
 
 	if content.IsArray() {
-		newBlock := fmt.Sprintf(`{"type":"text","text":%q}`, prefixBlock)
+		blockJSON, errBlock := json.Marshal(map[string]string{"type": "text", "text": prefixBlock})
+		if errBlock != nil {
+			return payload
+		}
+		newBlock := string(blockJSON)
 		var newArray string
 		switch {
-		case content.Raw == "[]" || content.Raw == "":
+		case strings.TrimSpace(content.Raw) == "[]" || strings.TrimSpace(content.Raw) == "":
 			newArray = "[" + newBlock + "]"
 		case leadsWithToolResult(content):
 			// Anthropic requires the user message that immediately follows an

@@ -259,6 +259,9 @@ func (m *Manager) executeStreamWithModelPool(ctx context.Context, executor Provi
 						streamResult = &shinwayexecutor.StreamResult{}
 					} else {
 						streamResult = retryStream
+						if streamResult == nil {
+							streamResult = &shinwayexecutor.StreamResult{}
+						}
 						buffered, closed, bootstrapErr = readStreamBootstrap(ctx, streamResult.Chunks)
 					}
 				}

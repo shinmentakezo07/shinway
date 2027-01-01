@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"compress/flate"
 	"compress/gzip"
+	"compress/zlib"
 	"fmt"
 	"io"
 	"net/http"
@@ -174,58 +175,74 @@ func decodeResponseBody(body io.ReadCloser, contentEncoding string) (io.ReadClos
 		return pb, nil
 	}
 	encodings := strings.Split(contentEncoding, ",")
-	for _, raw := range encodings {
-		encoding := strings.TrimSpace(strings.ToLower(raw))
+	var reader io.Reader = body
+	closers := make([]func() error, 0, len(encodings)+1)
+	fail := func(err error) (io.ReadCloser, error) {
+		for _, closeFn := range closers {
+			if closeFn != nil {
+				_ = closeFn()
+			}
+		}
+		_ = body.Close()
+		return nil, err
+	}
+	// Content-Encoding lists encodings in the order they were applied, so
+	// decoding must wrap readers in reverse order.
+	for i := len(encodings) - 1; i >= 0; i-- {
+		encoding := strings.TrimSpace(strings.ToLower(encodings[i]))
 		switch encoding {
 		case "", "identity":
 			continue
 		case "gzip":
-			gzipReader, err := gzip.NewReader(body)
+			gzipReader, err := gzip.NewReader(reader)
 			if err != nil {
-				_ = body.Close()
-				return nil, fmt.Errorf("failed to create gzip reader: %w", err)
+				return fail(fmt.Errorf("failed to create gzip reader: %w", err))
 			}
-			return &compositeReadCloser{
-				Reader: gzipReader,
-				closers: []func() error{
-					gzipReader.Close,
-					func() error { return body.Close() },
-				},
-			}, nil
+			reader = gzipReader
+			closers = append(closers, gzipReader.Close)
 		case "deflate":
-			deflateReader := flate.NewReader(body)
-			return &compositeReadCloser{
-				Reader: deflateReader,
-				closers: []func() error{
-					deflateReader.Close,
-					func() error { return body.Close() },
-				},
-			}, nil
-		case "br":
-			return &compositeReadCloser{
-				Reader: brotli.NewReader(body),
-				closers: []func() error{
-					func() error { return body.Close() },
-				},
-			}, nil
-		case "zstd":
-			decoder, err := zstd.NewReader(body)
+			deflateReader, err := newDeflateReader(reader)
 			if err != nil {
-				_ = body.Close()
-				return nil, fmt.Errorf("failed to create zstd reader: %w", err)
+				return fail(fmt.Errorf("failed to create deflate reader: %w", err))
 			}
-			return &compositeReadCloser{
-				Reader: decoder,
-				closers: []func() error{
-					func() error { decoder.Close(); return nil },
-					func() error { return body.Close() },
-				},
-			}, nil
+			reader = deflateReader
+			closers = append(closers, deflateReader.Close)
+		case "br":
+			reader = brotli.NewReader(reader)
+		case "zstd":
+			decoder, err := zstd.NewReader(reader)
+			if err != nil {
+				return fail(fmt.Errorf("failed to create zstd reader: %w", err))
+			}
+			reader = decoder
+			closers = append(closers, func() error { decoder.Close(); return nil })
 		default:
 			continue
 		}
 	}
-	return body, nil
+	closers = append(closers, body.Close)
+	return &compositeReadCloser{Reader: reader, closers: closers}, nil
+}
+
+// newDeflateReader decodes RFC 9110 deflate (zlib-wrapped) while remaining
+// compatible with raw DEFLATE streams that omit the zlib header.
+func newDeflateReader(r io.Reader) (io.ReadCloser, error) {
+	br := bufio.NewReader(r)
+	header, errPeek := br.Peek(2)
+	if errPeek == nil && isZlibHeader(header) {
+		if zr, errZlib := zlib.NewReader(br); errZlib == nil {
+			return zr, nil
+		}
+	}
+	return flate.NewReader(br), nil
+}
+
+func isZlibHeader(header []byte) bool {
+	if len(header) < 2 {
+		return false
+	}
+	cmf, flg := header[0], header[1]
+	return cmf&0x0f == 8 && cmf>>4 <= 7 && (int(cmf)<<8|int(flg))%31 == 0
 }
 
 func applyClaudeHeaders(r *http.Request, auth *shinwayauth.Auth, apiKey string, stream bool, extraBetas []string, cfg *config.Config, incomingHeaders http.Header) error {

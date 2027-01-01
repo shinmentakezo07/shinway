@@ -20,6 +20,56 @@ import (
 	"github.com/tidwall/sjson"
 )
 
+// normalizeClaudeStreamingBody rewrites a complete Claude SSE body so every
+// event is emitted as a single data line with the JSON type recovered from its
+// event name, matching the assembly used by ExecuteStream.
+func normalizeClaudeStreamingBody(data []byte) []byte {
+	scanner := claudeStreamScanner(bytes.NewReader(data))
+	var out bytes.Buffer
+	var eventName string
+	var dataLines [][]byte
+	flush := func() {
+		if len(dataLines) > 0 {
+			payload := bytes.Join(dataLines, []byte("\n"))
+			dataLines = dataLines[:0]
+			payload = normalizeClaudeEventPayload(eventName, payload)
+			if eventName != "" {
+				out.WriteString("event: ")
+				out.WriteString(eventName)
+				out.WriteByte('\n')
+			}
+			out.WriteString("data: ")
+			out.Write(payload)
+			out.WriteString("\n\n")
+			eventName = ""
+			return
+		}
+		eventName = ""
+	}
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			flush()
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("event:")) {
+			if len(dataLines) > 0 {
+				flush()
+			}
+			eventName = strings.TrimSpace(string(line[len("event:"):]))
+			continue
+		}
+		if bytes.HasPrefix(line, []byte("data:")) {
+			dataLines = append(dataLines, bytes.Clone(bytes.TrimSpace(line[len("data:"):])))
+		}
+	}
+	flush()
+	if scanner.Err() != nil {
+		return data
+	}
+	return out.Bytes()
+}
+
 // normalizeClaudeEventPayload injects the SSE event name into the JSON payload
 // when the upstream omitted the redundant "type" field. Some gateways preserve
 // "event: content_block_delta" but strip the in-body type, which otherwise
@@ -262,6 +312,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 			}
 			if hasStreamUsage {
 				reporter.Publish(ctx, streamUsage)
+			} else {
+				reporter.EnsurePublished(ctx)
 			}
 			return
 		}
@@ -334,7 +386,7 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 				streamUsage = helps.MergeClaudeStreamUsageDetails(streamUsage, detail)
 				hasStreamUsage = true
 			}
-			dataLines = append(dataLines, bytes.TrimSpace(trimmed[len("data:"):]))
+			dataLines = append(dataLines, bytes.Clone(bytes.TrimSpace(trimmed[len("data:"):])))
 		}
 		if !flushEvent() {
 			return
@@ -350,6 +402,8 @@ func (e *ClaudeExecutor) ExecuteStream(ctx context.Context, auth *shinwayauth.Au
 		}
 		if hasStreamUsage {
 			reporter.Publish(ctx, streamUsage)
+		} else {
+			reporter.EnsurePublished(ctx)
 		}
 	}()
 	return wrapClaudeThinkingReplayStream(ctx, &shinwayexecutor.StreamResult{Headers: httpResp.Header.Clone(), Chunks: out}, replayScope), nil

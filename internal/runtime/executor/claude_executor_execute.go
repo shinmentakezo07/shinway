@@ -187,6 +187,7 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, re
 	}
 	helps.AppendAPIResponseChunk(ctx, e.cfg, data)
 	if stream {
+		data = normalizeClaudeStreamingBody(data)
 		if errValidate := validateClaudeStreamingResponse(data); errValidate != nil {
 			helps.RecordAPIResponseError(ctx, e.cfg, errValidate)
 			return resp, errValidate
@@ -203,6 +204,8 @@ func (e *ClaudeExecutor) Execute(ctx context.Context, auth *shinwayauth.Auth, re
 		}
 		if hasStreamUsage {
 			reporter.Publish(ctx, streamUsage)
+		} else {
+			reporter.EnsurePublished(ctx)
 		}
 		data = bytes.Join(lines, []byte("\n"))
 	} else {

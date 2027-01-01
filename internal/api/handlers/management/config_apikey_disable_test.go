@@ -82,3 +82,31 @@ func TestToggleConfigAPIKeyExcludedAll_Codex(t *testing.T) {
 		t.Fatalf("expected excluded-models cleared, got %#v", cfg.CodexKey[0].ExcludedModels)
 	}
 }
+
+func TestToggleConfigAPIKeyExcludedAll_Zen(t *testing.T) {
+	cfg := &config.Config{
+		ZenKey: []config.CodexKey{{
+			APIKey:  "zen-test",
+			BaseURL: "https://opencode.ai/zen/v1",
+		}},
+	}
+	idGen := synthesizer.NewStableIDGenerator()
+	authID, _ := idGen.Next("zen:apikey", "zen-test", "https://opencode.ai/zen/v1")
+	auth := &coreauth.Auth{
+		ID:       authID,
+		Provider: "zen",
+		Attributes: map[string]string{
+			"api_key":  "zen-test",
+			"base_url": "https://opencode.ai/zen/v1",
+			"source":   "config:zen[abc]",
+		},
+	}
+
+	handled, errToggle := toggleConfigAPIKeyExcludedAll(cfg, auth, true)
+	if errToggle != nil || !handled {
+		t.Fatalf("toggle disable: handled=%v err=%v", handled, errToggle)
+	}
+	if len(cfg.ZenKey[0].ExcludedModels) != 1 || cfg.ZenKey[0].ExcludedModels[0] != "*" {
+		t.Fatalf("excluded-models = %#v, want [*]", cfg.ZenKey[0].ExcludedModels)
+	}
+}

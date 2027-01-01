@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -122,9 +121,8 @@ func (s *Server) handleRedisConnection(conn net.Conn, reader *bufio.Reader) {
 
 		if cmd != "AUTH" && !authed {
 			if s.mgmt != nil {
-				_, statusCode, errMsg := s.mgmt.AuthenticateManagementKey(clientIP, localClient, "")
-				if statusCode == http.StatusForbidden && strings.HasPrefix(errMsg, "IP banned due to too many failed attempts") {
-					_ = writeRedisError(writer, "ERR "+errMsg)
+				if banMsg, banned := s.mgmt.RemoteIPBanMessage(clientIP); banned {
+					_ = writeRedisError(writer, "ERR "+banMsg)
 				} else {
 					_ = writeRedisError(writer, "NOAUTH Authentication required.")
 				}
@@ -142,9 +140,8 @@ func (s *Server) handleRedisConnection(conn net.Conn, reader *bufio.Reader) {
 			password, ok := parseAuthPassword(args)
 			if !ok {
 				if s.mgmt != nil {
-					_, statusCode, errMsg := s.mgmt.AuthenticateManagementKey(clientIP, localClient, "")
-					if statusCode == http.StatusForbidden && strings.HasPrefix(errMsg, "IP banned due to too many failed attempts") {
-						_ = writeRedisError(writer, "ERR "+errMsg)
+					if banMsg, banned := s.mgmt.RemoteIPBanMessage(clientIP); banned {
+						_ = writeRedisError(writer, "ERR "+banMsg)
 						if !flush() {
 							return
 						}

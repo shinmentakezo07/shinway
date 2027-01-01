@@ -240,7 +240,7 @@ func (m *Manager) clearDisabledCooldownStates(cfg *internalconfig.Config) bool {
 		return false
 	}
 	now := time.Now()
-	snapshots := make([]*Auth, 0)
+	changed := false
 	m.mu.Lock()
 	for _, auth := range m.auths {
 		if auth == nil {
@@ -250,17 +250,12 @@ func (m *Manager) clearDisabledCooldownStates(cfg *internalconfig.Config) bool {
 			continue
 		}
 		if clearCooldownStateForAuth(auth, now) {
-			snapshots = append(snapshots, auth.Clone())
+			m.syncSchedulerAuthLocked(auth)
+			changed = true
 		}
 	}
 	m.mu.Unlock()
-
-	if m.scheduler != nil {
-		for _, snapshot := range snapshots {
-			m.scheduler.upsertAuth(snapshot)
-		}
-	}
-	return len(snapshots) > 0
+	return changed
 }
 
 // RestoreCooldownStates restores unexpired persisted cooldown records into registered auths.
@@ -308,13 +303,10 @@ func (m *Manager) RestoreCooldownStates(ctx context.Context) error {
 			}
 		}
 	}
-	m.mu.Unlock()
-
-	if m.scheduler != nil {
-		for _, snapshot := range snapshotsByID {
-			m.scheduler.upsertAuth(snapshot)
-		}
+	for _, snapshot := range snapshotsByID {
+		m.syncSchedulerAuthLocked(snapshot)
 	}
+	m.mu.Unlock()
 	m.persistCooldownStates(ctx)
 	return nil
 }
@@ -491,14 +483,14 @@ func (m *Manager) ResetQuota(ctx context.Context, authID string) (*Auth, []strin
 		cooldownRecordsAfter := m.cooldownStateRecordsForAuthLocked(auth, now)
 		cooldownStateChanged = !cooldownStateRecordsEqual(cooldownRecordsBefore, cooldownRecordsAfter)
 	}
+	if snapshot != nil {
+		m.syncSchedulerAuthLocked(snapshot)
+	}
 	m.mu.Unlock()
 
 	for _, modelKey := range models {
 		registry.GetGlobalRegistry().ClearModelQuotaExceeded(authID, modelKey)
 		registry.GetGlobalRegistry().ResumeClientModel(authID, modelKey)
-	}
-	if m.scheduler != nil && snapshot != nil {
-		m.scheduler.upsertAuth(snapshot)
 	}
 	if snapshot != nil && cooldownStateChanged {
 		m.persistCooldownStates(ctx)
@@ -871,10 +863,10 @@ func (m *Manager) MarkResult(ctx context.Context, result Result) {
 			cooldownStateChanged = !cooldownStateRecordsEqual(cooldownRecordsBefore, cooldownRecordsAfter)
 		}
 	}
-	m.mu.Unlock()
-	if m.scheduler != nil && authSnapshot != nil {
-		m.scheduler.upsertAuth(authSnapshot)
+	if authSnapshot != nil {
+		m.syncSchedulerAuthLocked(authSnapshot)
 	}
+	m.mu.Unlock()
 	if authSnapshot != nil && cooldownStateChanged {
 		m.persistCooldownStates(context.Background())
 	}

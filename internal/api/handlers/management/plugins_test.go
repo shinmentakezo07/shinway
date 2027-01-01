@@ -850,3 +850,35 @@ func setPluginRawScalarValue(t *testing.T, node *yaml.Node, key, value string) {
 	}
 	t.Fatalf("plugin raw missing scalar key %q", key)
 }
+
+func TestDeletePluginRestoresConfigWhenSaveFails(t *testing.T) {
+	t.Parallel()
+
+	pluginsDir := writeManagementPluginFile(t, "sample")
+	// configFilePath inside a missing directory makes SaveConfigPreserveComments fail.
+	configPath := filepath.Join(t.TempDir(), "missing", "config.yaml")
+	h := &Handler{
+		cfg: &config.Config{
+			Plugins: config.PluginsConfig{
+				Dir: pluginsDir,
+				Configs: map[string]config.PluginInstanceConfig{
+					"sample": pluginConfigFromYAML(t, "enabled: true\nmode: safe\n"),
+				},
+			},
+		},
+		configFilePath: configPath,
+	}
+
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Params = gin.Params{{Key: "id", Value: "sample"}}
+	c.Request = httptest.NewRequest(http.MethodDelete, "/v0/management/plugins/sample", nil)
+	h.DeletePlugin(c)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusInternalServerError, rec.Body.String())
+	}
+	if _, ok := h.cfg.Plugins.Configs["sample"]; !ok {
+		t.Fatal("plugin config lost from memory after a failed save")
+	}
+}

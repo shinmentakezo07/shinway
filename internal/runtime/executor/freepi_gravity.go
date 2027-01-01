@@ -80,9 +80,10 @@ type freePiGravitySnapshot struct {
 }
 
 var freePiGravityStore struct {
-	mu     sync.Mutex
-	loaded bool
-	snap   freePiGravitySnapshot
+	mu       sync.Mutex
+	loaded   bool
+	lastSeen int64
+	snap     freePiGravitySnapshot
 }
 
 // freePiGravityContextHeader mirrors the CLI's x-gravity-context value: the
@@ -228,7 +229,9 @@ func freePiGravityLanguage() string {
 func loadFreePiGravitySnapshot() freePiGravitySnapshot {
 	freePiGravityStore.mu.Lock()
 	defer freePiGravityStore.mu.Unlock()
-	if freePiGravityStore.loaded {
+	now := time.Now().UnixMilli()
+	timeoutMs := int64(freePiGravitySessionTimeout / time.Millisecond)
+	if freePiGravityStore.loaded && freePiGravityStore.lastSeen > 0 && now-freePiGravityStore.lastSeen <= timeoutMs {
 		return freePiGravityStore.snap
 	}
 
@@ -236,7 +239,6 @@ func loadFreePiGravitySnapshot() freePiGravitySnapshot {
 	if errHome != nil || home == "" {
 		home = os.Getenv("HOME")
 	}
-	now := time.Now().UnixMilli()
 	dir := filepath.Join(home, ".free-pi", "gravity")
 	if home == "" {
 		dir = ""
@@ -264,7 +266,6 @@ func loadFreePiGravitySnapshot() freePiGravitySnapshot {
 	}
 
 	session := readFreePiGravityJSON(filepath.Join(dir, "session.json"))
-	timeoutMs := int64(freePiGravitySessionTimeout / time.Millisecond)
 	lastSeen := freePiMapInt64(session, "last_seen")
 	newSession := true
 	if session != nil && freePiMapString(session, "id") != "" && lastSeen > 0 && now-lastSeen <= timeoutMs {
@@ -317,6 +318,7 @@ func loadFreePiGravitySnapshot() freePiGravitySnapshot {
 	}
 	freePiGravityStore.snap = snap
 	freePiGravityStore.loaded = true
+	freePiGravityStore.lastSeen = now
 
 	// The CLI's Gravity pixel reports its session when it starts. Best-effort:
 	// the ad request itself only needs x-gravity-context, but Gravity's own

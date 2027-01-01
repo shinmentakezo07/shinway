@@ -263,8 +263,27 @@ func (r *UsageReporter) EnsurePublished(ctx context.Context) {
 	})
 }
 
+// UsageRecordHook receives usage records instead of the global usage store when
+// installed on a context with WithUsageRecordHook.
+type UsageRecordHook func(record usage.Record)
+
+type usageRecordHookKey struct{}
+
+// WithUsageRecordHook installs a hook that captures records published by usage
+// reporters created for this context.
+func WithUsageRecordHook(ctx context.Context, hook UsageRecordHook) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, usageRecordHookKey{}, hook)
+}
+
 func (r *UsageReporter) publishRecord(ctx context.Context, record usage.Record) {
 	record.ResponseHeaders = internallogging.GetResponseHeaders(ctx)
+	if hook, ok := ctx.Value(usageRecordHookKey{}).(UsageRecordHook); ok && hook != nil {
+		hook(record)
+		return
+	}
 	usage.PublishRecord(ctx, record)
 }
 
